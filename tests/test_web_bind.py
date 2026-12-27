@@ -16,7 +16,7 @@ import socket
 import pytest
 
 from garuda.core.sessions import SessionStore
-from garuda.interfaces.web import DashboardConfig, build_context, launch_url
+from garuda.interfaces.web import DashboardConfig, build_context, http, launch_url
 from garuda.interfaces.web.http import BIND_HOST, bind
 from garuda.interfaces.web.routes import DashboardContext
 from garuda.interfaces.web.security import DEFAULT_PORT, PORT_WALK_LIMIT, TOKEN_ENV_VAR
@@ -49,7 +49,15 @@ def test_the_bound_socket_is_loopback(tmp_path):
         server.server_close()
 
 
-def test_binding_walks_past_a_busy_port(tmp_path):
+def test_binding_walks_past_a_busy_port(tmp_path, monkeypatch):
+    tried = []
+
+    class Recorded(http._Server):
+        def __init__(self, address, handler):
+            tried.append(address[1])
+            super().__init__(address, handler)
+
+    monkeypatch.setattr(http, "_Server", Recorded)
     first = _free_port()
     with socket.socket() as occupied:
         occupied.bind((BIND_HOST, first))
@@ -57,7 +65,10 @@ def test_binding_walks_past_a_busy_port(tmp_path):
         ctx = _ctx(tmp_path)
         server, port = bind(ctx, first)
         try:
-            assert port == first + 1
+            # One port at a time and no further than needed. The next port up may belong to
+            # another test's server, so its number alone proves nothing.
+            assert port > first
+            assert tried == list(range(first, port + 1))
             # The gate compares against the *bound* port, so the context must follow.
             assert ctx.port == port
         finally:

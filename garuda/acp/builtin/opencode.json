@@ -15,6 +15,9 @@
   "setup": "1. Install the OpenCode CLI (registry package opencode-ai) and log in. 2. Verify: opencode --version. Garuda never reads your OpenCode auth configuration.",
   "login": {
     "flow": "user-cli",
-    "instructions": "Log in to OpenCode, then select this runtime."
+    "instructions": "Log in to OpenCode, then select this runtime.",
+    "argv": ["opencode", "auth", "login"],
+    "logout_argv": ["opencode", "auth", "logout"],
+    "status": {"argv": ["opencode", "--standalone", "auth", "list"], "authenticated_pattern": "(?m)\\bstored\\s*$", "unauthenticated_pattern": "(?m)^No authenticated integrations\\s*$"}
   }
 }

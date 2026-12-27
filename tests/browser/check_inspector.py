@@ -151,15 +151,16 @@ with sync_playwright() as p:
         if want.get("no_never_finished") and "never finished" in collapsed.lower():
             problems.append(f"{sid}: raised TURN NEVER FINISHED on a log that cannot record it")
         if want.get("stopped_alarms"):
-            cause = page.inner_text("#trace-cause")
-            for alarm in ("stopped without recording an outcome", "process is gone",
+            cause = page.inner_text("#session-head") + page.inner_text("#session-cause")
+            for alarm in ("stopped without an outcome", "exited without recording an outcome", "process is gone",
                           "It stopped in turn 2, which never finished", "bash was called there and never returned"):
                 if alarm not in cause:
                     problems.append(f"{sid}: a run that stopped (not live) does not say {alarm!r}")
-            # One kill is one notice (RUNS-18), and the same word as on Runs and Sessions (RUNS-2).
-            notices = page.query_selector_all("#trace-why .notice, #trace-flags .notice")
-            if len(notices) != 1 or page.inner_text("#trace-status").strip() != "crashed":
-                problems.append(f"{sid}: {len(notices)} notices, pill {page.inner_text('#trace-status')!r}")
+            # One kill is told once (RUNS-18), in the same word as in the Activity list (RUNS-2).
+            told = page.query_selector_all("#session-cause, #run-trace .notice.err, #run-trace .notice.warn")
+            label = page.inner_text("#session-label").strip()
+            if len(told) != 1 or label != "Crashed":
+                problems.append(f"{sid}: told {len(told)} times, state {label!r}")
 
         # Collapse-all then expand-all: both buttons, and the round trip proves the toggle
         # is not one-way. `inner_text` skips hidden nodes, so anything inside a body must be
@@ -197,7 +198,7 @@ with sync_playwright() as p:
         page.screenshot(path=f"{SHOTS}/insp-{sid}.png", full_page=True)
 
     # The raw-event escape hatch, and the buffer link that expands a [buffer:…] stub.
-    page.goto(f"{BASE}#/runs/b2-rejected-then-passed", wait_until="networkidle")
+    page.goto(f"{BASE}#/runs/b2-rejected-then-passed?tab=details", wait_until="networkidle")
     page.wait_for_selector("#raw-filter")
     # Every control has an accessible name of its own, not just a placeholder.
     unnamed = page.evaluate("""() => [...document.querySelectorAll(
@@ -234,6 +235,7 @@ with sync_playwright() as p:
 
     # `Expand all`, not a click per head: the heads toggle, and a short run arrives already
     # open — so clicking each one *closed* it and hid the link this is looking for.
+    page.click("#run-tab-timeline")
     page.click("#expand-all")
     count_at_least(page, "[data-buffer]")
     buffer_link = page.query_selector("[data-buffer]")
@@ -242,7 +244,7 @@ with sync_playwright() as p:
     else:
         buffer_link.click()
         text_contains(page, "#raw-body", "test_inclusive")
-        if "test_inclusive" not in page.inner_text("#raw-body"):
+        if "test_inclusive" not in page.inner_text("#raw-body") or not page.locator("#raw-body").is_visible():
             problems.append("the buffer link did not expand the archived output")
         print("buffer expansion: ok")
 
@@ -280,21 +282,18 @@ with sync_playwright() as p:
     # --- a failed run says why on the first screen, with the way to its session page ----------
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(f"{BASE}#/runs/g7-truncated", wait_until="networkidle")
-    page.wait_for_selector("#trace-cause")
-    cause = page.inner_text("#trace-cause")
+    page.wait_for_selector("#session-cause")
+    cause = page.inner_text("#session-cause")
     print(f"\nfailed run: {' '.join(cause.split())}")
-    for said in ("It failed with max_turns", "used every turn", "gave up", "turn 1 (response cut off)"):
+    for said in ("It used every turn it was allowed", "Continue it with more turns", "max_turns", "turn 1 (response cut off)"):
         if said not in cause:
             problems.append(f"a failed run's trace does not say {said!r}: {cause!r}")
-    below = page.evaluate("""() => { const n = document.getElementById('trace-cause');
-        const link = n.querySelector('a[href="#/sessions/g7-truncated"]');
-        return !link || link.getBoundingClientRect().bottom > innerHeight || scrollY > 0; }""")
-    if below or not page.query_selector('.page-head a[href="#/sessions/g7-truncated"]'):
-        problems.append("the cause or the session link of a failed run needs scrolling")
-    order = page.evaluate("""() => document.getElementById('traj').compareDocumentPosition(
-        document.getElementById('conversation-host')) & Node.DOCUMENT_POSITION_FOLLOWING""")
-    if not order:
-        problems.append("Models used still stands above the trace")
+    below = page.evaluate("""() => ['session-cause', 'session-facts'].some(id =>
+        document.getElementById(id).getBoundingClientRect().bottom > innerHeight) || scrollY > 0""")
+    if below:
+        problems.append("the cause, the fix or the facts of a failed run need scrolling")
+    if page.locator("#conversation-host").is_visible() or page.locator("#run-trace #conversation-host").count():
+        problems.append("Models used still stands beside the turns instead of under Details")
 
     # Bad turns are flagged while closed, in their header and in the overview.
     page.click("#collapse-all")
@@ -317,6 +316,7 @@ with sync_playwright() as p:
         more.locator("summary").click()
         if more.locator(".ins").inner_text().count("\n") < 50:
             problems.append("opening a clipped diff did not show the rest")
+    page.click("#run-tab-details")
     page.click("[data-copy-text='g7-truncated']")
     if page.evaluate("window.__copied") != "g7-truncated":
         problems.append("the run id was not copied")
@@ -352,13 +352,12 @@ with sync_playwright() as p:
     # --- a run that does not exist: a way back, not a dead end ------------------------------
     EXPECTED_ERRORS[0] = True
     page.goto(f"{BASE}#/runs/no-such-run", wait_until="networkidle")
-    page.wait_for_selector("#trace-error, .notice.err")
+    page.wait_for_selector("#session-unreadable")
     EXPECTED_ERRORS[0] = False
     hrefs = page.eval_on_selector_all("#view a", "links => links.map(a => a.getAttribute('href'))")
     print(f"\nmissing run: links {hrefs}")
-    for target in ("#/runs", "#/sessions"):
-        if target not in hrefs:
-            problems.append(f"the page for a missing run has no link to {target}")
+    if "#/activity" not in hrefs:
+        problems.append("the page for a missing run has no link to Activity")
 
     # --- escaping: every value from data escaped exactly once ------------------------------
     page.goto(f"{BASE}#/runs/i9-ampersand-model", wait_until="networkidle")
@@ -372,29 +371,32 @@ with sync_playwright() as p:
     page.goto(f"{BASE}#/runs/j10-external-acp", wait_until="networkidle")
     settle(page, "() => !!document.querySelector('#external-summary, .trajectory')")
     page.wait_for_load_state("networkidle")
-    view_text = page.inner_text("#view")
+    top = page.inner_text(".run-top")
     summary_node = page.query_selector("#external-summary")
     summary = summary_node.inner_text() if summary_node else ""
+    view_text = page.inner_text("#view")
+    page.click("#run-tab-details")
+    details = page.inner_text("#run-details")
+    view_text += details
     print(f"external run: summary={bool(summary_node)}")
     if not summary_node:
         problems.append("an external run has no summary of what Garuda recorded")
-    for fact, label in (("so a 2 GB export no longer holds every row", "the full task"),
-                        ("The exporter now streams rows", "the stored final message"),
-                        ("Run pytest -q", "the approval"), ("allow", "the approval's outcome"),
-                        ("Prompts sent", "the prompts sent"), ("Duration", "the duration")):
-        if fact not in summary:
-            problems.append(f"the external summary does not show {label} ({fact!r})")
+    for fact, label, where in (("so a 2 GB export no longer holds every row", "the full task", details),
+                               ("The exporter now streams rows", "the stored final message", top),
+                               ("Run pytest -q", "the approval", summary), ("allow", "the approval's outcome", summary),
+                               ("Prompts sent", "the prompts sent", summary), ("Time", "the duration", top)):
+        if fact not in where:
+            problems.append(f"an external run does not show {label} ({fact!r})")
     for empty in ("No budget snapshots in this log", "This run was on an external harness",
                   "0 events in the log"):
         if empty in view_text:
             problems.append(f"an external run still renders an empty panel: {empty!r}")
     if page.query_selector("#expand-all") or page.query_selector("#raw-card"):
         problems.append("an external run with no native log still has a Trace / Raw events section")
-    # The duration is the Runs list's own figure (`duration_ms`), so the two pages agree.
-    listed = page.evaluate("() => fmt.duration(STATE.run.run.duration_ms)")
-    shown = page.inner_text(".grid.cols-4")
+    # The duration is the Activity list's own figure (`duration_ms`), so the two pages agree.
+    listed = page.evaluate("() => durationText(STATE.run.run.duration_ms)")
     print(f"external duration: list says {listed!r}")
-    if listed == "—" or listed not in shown or listed not in summary:
+    if not listed or listed not in page.inner_text('[data-fact="time"]'):
         problems.append(f"the trace's duration does not match the Runs list's ({listed!r})")
     unknown_notes = page.query_selector_all("#external-unknown")
     if len(unknown_notes) != 1:
@@ -408,7 +410,8 @@ with sync_playwright() as p:
         const base = "/api/runs/" + sid;
         const t0 = performance.now();
         renderTrajectory(STATE.run, {detail: base, events: base + "/events", tail: base + "/tail",
-                                     buffers: base + "/buffers/", subagents: base + "/subagents/"});
+                                     buffers: base + "/buffers/", subagents: base + "/subagents/"},
+                         document.getElementById("run-trace"));
         return performance.now() - t0;
     }""", LONG)
     print(f"\nlong trace: 1500 turns rendered in {render_ms:.0f} ms")
@@ -416,23 +419,25 @@ with sync_playwright() as p:
         problems.append(f"a 1,500-turn trace took {render_ms:.0f} ms to render")
     count_is(page, ".turn", 1500)
     # The overview scrolls in its own card, so the trace is not 41,000 px down (RUNS-10).
-    top = page.evaluate("() => document.getElementById('traj').getBoundingClientRect().top + scrollY")
-    if top > 1800:
+    top = page.evaluate("""() => document.getElementById('traj').getBoundingClientRect().top
+        - document.getElementById('run-tabs').getBoundingClientRect().top""")
+    if top > 1500:
         problems.append(f"the trace of a long run starts {top:.0f} px down the page")
     # A turn has an address that survives a reload (RUNS-16).
     page.locator('.flow-row[data-address="900"]').click()
     if "turn=900" not in page.evaluate("location.hash"):
         problems.append(f"jumping to a turn left the address at {page.evaluate('location.hash')}")
     # Models used is read after the trace; a reload before it lands would abort that read.
-    page.wait_for_selector("#conversation-panel", timeout=60_000)
+    page.wait_for_selector("#conversation-panel", state="attached", timeout=60_000)
     page.reload(wait_until="networkidle")
-    page.wait_for_selector("#conversation-panel", timeout=60_000)
+    page.wait_for_selector("#conversation-panel", state="attached", timeout=60_000)
     count_is(page, ".turn", 1500, timeout=20_000)
     seen = settle(page, """() => { const t = document.querySelector('.turn.open');
         const y = t && t.getBoundingClientRect().top;
         return !!t && t.querySelector('.turn-no').textContent === '900' && y >= 0 && y < innerHeight; }""")
     if not seen:
         problems.append("a reload of ?turn=900 did not open and show turn 900")
+    page.click("#run-tab-details")
     page.click("#raw-load")
     count_at_least(page, "#raw-body .raw-row", 500)
     page.fill("#raw-filter", NEEDLE)
@@ -458,7 +463,7 @@ with sync_playwright() as p:
     # --- a flow parent's trace is the flow ------------------------------------------------
     def flow_page(sid):
         page.goto(f"{BASE}#/runs/{sid}", wait_until="networkidle")
-        if not settle(page, "() => !!document.querySelector('#flow-summary-card')"):
+        if not settle(page, "() => !!document.querySelector('#session-flow-host .flow')"):
             problems.append(f"{sid}: the trace of a flow parent did not render the flow")
         page.wait_for_load_state("networkidle")
         text = page.inner_text("#view")
@@ -472,16 +477,16 @@ with sync_playwright() as p:
         return text
 
     flow_page("l12-flow-completed")
-    attempts = page.query_selector_all("#flow-steps .attempt")
+    attempts = page.query_selector_all("#session-flow-host .attempt")
     print(f"\ncompleted flow: {len(attempts)} attempts")
     if len(attempts) != 4:
         problems.append(f"the completed flow showed {len(attempts)} attempts, expected 4")
     for step_sid in ("l12-step-build-1", "l12-step-review-1", "l12-step-build-2", "l12-step-review-2"):
         for prefix in ("#/runs/", "#/sessions/"):
-            if not page.query_selector(f'#flow-steps a[href="{prefix}{step_sid}"]'):
+            if not page.query_selector(f'#session-flow-host a[href="{prefix}{step_sid}"]'):
                 problems.append(f"no link to {prefix}{step_sid} from the flow's trace")
-    if not page.query_selector('#flow-summary-card [data-chip="verification"]') or \
-            not page.query_selector('#flow-summary-card [data-chip="review"]'):
+    if not page.query_selector('#session-facts [data-fact="verification"]') or \
+            not page.query_selector('#session-facts [data-fact="review"]'):
         problems.append("the flow's verification and review are not shown as separate facts")
     edges = page.eval_on_selector_all("#flow-edges li", "items => items.map(i => i.textContent)")
     print(f"artifact edges: {edges}")
@@ -525,6 +530,7 @@ with sync_playwright() as p:
     if "3 of 4 attempts measured" not in total_text or "$0.0617" not in total_text \
             or "incomplete" not in total_text or api_measures["total"]["reported_cost_usd"] != 0.0616536:
         problems.append(f"the flow total does not match the receipts' measures: {total_text!r}")
+    page.click("#run-tab-details")
     note_node = page.query_selector("#flow-measure-note")
     note = note_node.inner_text() if note_node else ""
     for honest in ("estimate", "occupancy, not billable", "not meter", "not recorded"):
@@ -533,23 +539,23 @@ with sync_playwright() as p:
     page.screenshot(path=f"{SHOTS}/insp-flow-completed.png", full_page=True)
 
     flow_page("m13-flow-stopped")
-    stopped = page.inner_text("#flow-stopped") if page.query_selector("#flow-stopped") else ""
+    stopped = page.inner_text("#session-cause") if page.query_selector("#session-cause") else ""
     print(f"stopped flow: {' '.join(stopped.split())}")
     if "The step failed" not in stopped or "review failed: the harness exited" not in stopped:
         problems.append(f"a stopped flow does not say how it stopped: {stopped!r}")
 
-    failed_step = page.inner_text('#flow-steps [data-step="review"] .pipe-head')
+    failed_step = page.inner_text('#session-flow-host [data-step="review"] .pipe-head')
     if "paused" in failed_step:
         problems.append(f"a failed step is called paused: {failed_step!r}")
 
     flow_page("n14-flow-running")
-    if page.inner_text("#trace-status").strip() != "running":
-        problems.append(f"a running flow's pill reads {page.inner_text('#trace-status')!r}")
-    progress = page.inner_text("#flow-progress-line") if page.query_selector("#flow-progress-line") else ""
+    if page.inner_text("#session-label").strip() != "Working":
+        problems.append(f"a running flow's state reads {page.inner_text('#session-label')!r}")
+    progress = page.inner_text("#run-headline")
     print(f"running flow: {progress}")
-    if "Step 2 of 2 in progress: review (attempt 1)" not in progress:
+    if "Step 2 of 2: review." not in progress:
         problems.append(f"a running flow does not say which step is in progress: {progress!r}")
-    if page.query_selector("#flow-stopped"):
+    if page.query_selector("#session-cause"):
         problems.append("a running flow was described as stopped")
 
     page.click("#theme-toggle")

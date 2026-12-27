@@ -50,6 +50,12 @@ TRANSIENT = {"starter.ownership_unavailable", "starter.gateway_closing",
 failures: list[str] = []
 
 
+def listed_row(row, status):
+    """The row as ``/api/activity`` lists it."""
+    return {**row, "approvals_pending": 0, "approvals_live": 0, "run": {},
+            "activity": {"status": status, "flow": "two-step", "models": [], "stop": None, "error_code": None}}
+
+
 def check(name: str, ok: bool, detail: str = "") -> None:
     print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail and not ok else ""), flush=True)
     if not ok:
@@ -195,32 +201,32 @@ def crash_leg(page) -> None:
     def sessions(route):
         response = route.fetch()
         body = response.json()
-        body["sessions"][:0] = [{**held, "approvals_pending": 0, "approvals_live": 0},
-                                {**fails, "approvals_pending": 0, "approvals_live": 0}]
+        body["rows"][:0] = [listed_row(held, "crashed"), listed_row(fails, "crashed")]
         route.fulfill(response=response, body=json.dumps(body))
 
     page.unroute("**/api/overview")
     page.route("**/api/overview", overview)
-    page.route(re.compile(r".*/api/sessions(\?.*)?$"), sessions)
+    page.route(re.compile(r".*/api/activity(\?.*)?$"), sessions)
     page.goto(BASE + "#/")
     held_row = page.locator(f'.home-row[data-key="crashed:{HELD}"]')
     expect(held_row).to_be_visible(timeout=20_000)
     check("Overview: under Needs attention as 'stopped (dashboard died) · Resume'",
-          "stopped (dashboard died)" in held_row.inner_text() and "its processes were proved gone" in held_row.inner_text()
-          and held_row.locator(f'a.resume-link[href="#/sessions/{HELD}?focus=resume"]').count() == 1, held_row.inner_text())
+          "stopped (dashboard died)" in held_row.inner_text() and "Its processes were proved gone" in held_row.inner_text()
+          and held_row.locator(f'button[data-resume-flow="{HELD}"]').count() == 1, held_row.inner_text())
     fails_row = page.locator(f'.home-row[data-key="crashed:{FAILS}"]')
     check("Overview: a failed proof shows its code and links to what to do, no Resume",
-          "flow.interrupted_unsettled" in fails_row.inner_text() and fails_row.locator("a.resume-link").count() == 0
+          fails_row.get_attribute("data-code") == "flow.interrupted_unsettled"
+          and "cannot resume yet" in fails_row.inner_text() and fails_row.locator("button[data-resume-flow]").count() == 0
           and fails_row.locator(f'a[href="#/sessions/{FAILS}?focus=resume"]').count() == 1, fails_row.inner_text())
     shots(page, "crash-overview")
     page.goto(BASE + "#/sessions")
-    listed = page.locator(f'tr[data-session="{HELD}"]')
+    listed = page.locator(f'li[data-session="{HELD}"]')
     expect(listed).to_be_visible(timeout=20_000)
     check("Sessions: the state says 'stopped (dashboard died)' and links to Resume when the proof holds",
           listed.locator('[data-state="stopped (dashboard died)"]').count() == 1
           and listed.locator("a.resume-link").count() == 1
-          and page.locator(f'tr[data-session="{FAILS}"] a.resume-link').count() == 0)
-    page.unroute(re.compile(r".*/api/sessions(\?.*)?$"))
+          and page.locator(f'li[data-session="{FAILS}"] a.resume-link').count() == 0)
+    page.unroute(re.compile(r".*/api/activity(\?.*)?$"))
     page.unroute("**/api/overview")
 
 
@@ -251,7 +257,7 @@ def main() -> None:
         page.route("**/api/health", health)
         page.route("**/api/scenarios/resume", resume)
         page.goto(BASE + "#t=" + TOKEN)
-        settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+        settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
 
         # --- available: the block, its confirmation and what it sends ---------------------
         open_session(page, row())
@@ -392,23 +398,23 @@ def main() -> None:
         def sessions(route):
             response = route.fetch()
             body = response.json()
-            body["sessions"].insert(0, {**owned_row, "approvals_pending": 0, "approvals_live": 0})
+            body["rows"].insert(0, listed_row(owned_row, "paused"))
             route.fulfill(response=response, body=json.dumps(body))
 
         page.route("**/api/overview", overview)
-        page.route(re.compile(r".*/api/sessions(\?.*)?$"), sessions)
+        page.route(re.compile(r".*/api/activity(\?.*)?$"), sessions)
         page.goto(BASE + "#/")
-        link = page.locator(f'#view a.resume-link[href="#/sessions/{SID}?focus=resume"]')
+        link = page.locator(f'#home-attention-list [data-key="paused:{SID}"] button[data-resume-flow="{SID}"]')
         expect(link.first).to_be_visible(timeout=20_000)
-        check("the Overview's paused row links to the Resume block, without a CLI command",
+        check("Home's paused row has the Resume button itself, without a CLI command",
               "garuda flow resume" not in page.locator(f'.home-row[data-key="paused:{SID}"]').inner_text())
         shots(page, "overview")
         page.goto(BASE + "#/sessions")
-        expect(page.locator(f'tr[data-session="{SID}"] a.resume-link')).to_be_visible(timeout=20_000)
+        expect(page.locator(f'li[data-session="{SID}"] a.resume-link')).to_be_visible(timeout=20_000)
         check("the Sessions list links to the Resume block", True)
-        page.unroute(re.compile(r".*/api/sessions(\?.*)?$"))
+        page.unroute(re.compile(r".*/api/activity(\?.*)?$"))
         page.route(f"**/api/sessions/{SID}", lambda route: route.fulfill(json=row()))
-        page.locator(f'tr[data-session="{SID}"] a.resume-link').click()
+        page.locator(f'li[data-session="{SID}"] a.resume-link').click()
         check("following it lands on the block", settle(page, """() => {
             const b = document.getElementById('session-resume'); if (!b) return false;
             const r = b.getBoundingClientRect(); return r.top < window.innerHeight && r.bottom > 0; }"""))

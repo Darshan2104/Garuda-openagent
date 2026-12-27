@@ -105,24 +105,24 @@ with sync_playwright() as p:
 
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
     page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("#sessions-table")
-    count_is(page, "tr.session-row", 9)
+    page.wait_for_selector("#activity-list")
+    count_is(page, "li.act-row", 9)
 
     # --- states, and outcome vs verification as separate facts -------------------------------
     def row(name):
-        return page.locator(f'tr.session-row[data-session="{IDS[name]}"]')
+        return page.locator(f'li.act-row[data-session="{IDS[name]}"]')
 
-    check("queued", row("queued").get_attribute("data-label") == "queued")
-    check("working", row("running").get_attribute("data-label") == "working")
-    check("waiting", row("waiting").get_attribute("data-label") == "waiting")
-    check("crashed is derived", row("crashed").get_attribute("data-label") == "crashed")
-    check("stopped", row("stopped").get_attribute("data-label") == "cancelled")
+    check("queued", row("queued").get_attribute("data-status") == "queued")
+    check("working", row("running").get_attribute("data-status") == "working")
+    check("waiting", row("waiting").get_attribute("data-status") == "waiting")
+    check("crashed is derived", row("crashed").get_attribute("data-status") == "crashed")
+    check("stopped", row("stopped").get_attribute("data-status") == "cancelled")
     check("a failed outcome keeps its own verification",
-          "outcome: failed" in row("failed").inner_text()
-          and "verification: unavailable" in row("failed").inner_text())
+          row("failed").get_attribute("data-status") == "failed"
+          and row("failed").locator(".act-check").get_attribute("data-check") == "unavailable")
     check("a completed outcome is not verification",
-          "outcome: completed" in row("done").inner_text()
-          and "verification: passed" not in row("done").inner_text())
+          row("done").locator(".state").inner_text() == "Done"
+          and row("done").locator(".act-check").inner_text() == "Not verified", row("done").inner_text())
 
     # --- CLI JSON equals the web API ----------------------------------------------------------
     web = page.evaluate("""async (token) => {
@@ -163,7 +163,7 @@ with sync_playwright() as p:
     started = time.monotonic()
     seventh.goto(f"{BASE}#t={TOKEN}", wait_until="load", timeout=30_000)
     seventh.goto(f"{BASE}#/sessions", wait_until="load", timeout=30_000)
-    listed = count_is(seventh, "tr.session-row", 10, timeout=8_000)
+    listed = count_is(seventh, "li.act-row", 10, timeout=8_000)
     check("a seventh tab still loads the list promptly", listed,
           f"{time.monotonic() - started:.1f}s")
     seventh.close()
@@ -234,22 +234,24 @@ with sync_playwright() as p:
     injected_failures[0] = False
 
     # The run ends while the page is open: it updates in place, keeping what was opened.
-    page.click("#session-evidence > summary")
-    page.evaluate("window.__evidence = document.getElementById('session-evidence')")
-    check("the task's first lines lead the page, the rest behind a toggle",
-          "watch the quiet session" in page.locator("#session-task .task-preview").inner_text()
-          and page.locator("#session-task details").count() == 1)
-    page.click("#session-task summary")
+    check("the task's first line leads the page",
+          "watch the quiet session" in page.locator("#session-head h1").inner_text()
+          and "detail line 5" not in page.locator("#session-head").inner_text())
+    page.click("#run-tab-details")
+    check("the whole task is under Details", "detail line 5" in page.locator("#session-task").inner_text())
+    page.fill("#raw-filter", "kept")
+    page.evaluate("window.__filter = document.getElementById('raw-filter')")
     store.finish(QUIET, AgentResult(success=True, final_message="all done here", messages=[],
                                     turns=1, metadata={}))
     check("the label leaves 'working' when the run finishes, without a reload",
-          text_contains(page, "#session-label", "completed", timeout=20_000),
+          text_contains(page, "#session-label", "Done", timeout=20_000),
           page.locator("#session-label").inner_text())
     check("the result appears", text_contains(page, "#session-final", "all done here"))
-    check("what the user opened stays open", page.evaluate(
-        "window.__evidence === document.getElementById('session-evidence') && window.__evidence.open"
-        " && document.querySelector('#session-task details').open"))
-    check("the live panel says the log finished", text_contains(page, "#live-events", "finished"))
+    check("the open tab, the focus and what was typed stay", page.evaluate(
+        "window.__filter === document.activeElement && window.__filter.value === 'kept'"
+        " && !document.getElementById('run-details').hidden"))
+    check("nothing says the log is still followed", settle(
+        page, "() => !/connected|waiting|streamed/.test(document.getElementById('live-events').textContent)"), live_text(page))
     page.screenshot(path=str(SHOTS / "background-live-finished.png"), full_page=True)
 
     # --- approvals: counts, polling, answer, expired, stale page --------------------------------
@@ -339,7 +341,7 @@ with sync_playwright() as p:
     check("Cancel leaves it running", page.locator("#session-stop").count() == 1 and not cancels)
     page.click("#session-stop")
     page.dblclick("#session-stop-confirm")
-    page.wait_for_selector('#session-label:text-is("cancelled")')
+    page.wait_for_selector('#session-label:text-is("Stopped")')
     check("a queued session stops before it starts", True)
     check("the stop was sent once", len(cancels) == 1, str(cancels))
     check("the server's answer is shown", page.locator("#session-stop-result").inner_text().strip() != "")

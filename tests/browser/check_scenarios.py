@@ -174,9 +174,9 @@ def main():
         # A validated recorded plan opens a preview, with its full bounded handoff.
         page.goto(BASE + "#/sessions/" + MANIFEST["plan"])
         expect(page.locator("#starter-coverage")).to_contain_text("complete")
-        # The session page keeps the starter's result and next action in its card and the
-        # coverage, integrity and recorded identities under "Details and evidence".
-        expect(page.locator("#session-facts")).to_contain_text("verification: unavailable")
+        # The run page keeps the starter's result and next action in its card and the
+        # coverage, integrity and recorded identities under Details.
+        expect(page.locator('[data-fact="verification"]')).to_contain_text("Not verified")
         expect(page.locator("#starter-result")).not_to_contain_text("process:")
         expect(page.locator("#starter-evidence")).to_contain_text("Recorded identities")
         expect(page.locator("#starter-evidence")).to_contain_text("not reported")
@@ -184,11 +184,14 @@ def main():
         # agents get is one click away.
         expect(page.locator('#session-final [data-artifact="plan"] pre')).to_have_text(
             Path(MANIFEST["artifact"]).read_text())
-        sent = page.locator('details[data-key="task-sent"]')
+        page.locator("#run-tab-details").click()
+        sent = page.locator("#session-task details")
         expect(sent).to_have_count(1)
         assert not sent.evaluate("d => d.open")
         typed = page.evaluate("STATE.sessionPage.row.typed_task")
         assert typed and typed != page.evaluate("STATE.sessionPage.row.task")
+        page.locator("#run-tab-timeline").click()
+        page.locator('#run-timeline [data-view="all"]').click()
         opened = page.locator('details.artifact-text[data-key^="artifact:"]').first
         opened.locator("summary").click()
         expect(opened.locator("pre")).to_be_visible()
@@ -203,10 +206,11 @@ def main():
         assert implemented["plan"]["target"] == "pair"
         # Flow/ACP parents own receipts; native sessions own an event trajectory.
         page.goto(BASE + "#/runs/" + MANIFEST["native"])
-        expect(page.locator("#starter-result")).to_contain_text("verification: passed")
+        expect(page.locator('[data-fact="verification"]')).to_contain_text("Passed")
+        expect(page.locator("#starter-result")).to_be_visible()
         page.goto(BASE + "#/sessions/" + MANIFEST["role"])
         expect(page.locator("#starter-result")).to_be_visible()
-        expect(page.locator("#session-facts")).to_contain_text("verification: passed")
+        expect(page.locator('[data-fact="verification"]')).to_contain_text("Passed")
         expect(page.locator("#starter-evidence")).to_contain_text("current workspace is not probed")
 
         # A run that did not start from a Starter gets no starter card on either page.

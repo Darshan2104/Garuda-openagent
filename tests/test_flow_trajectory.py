@@ -208,3 +208,18 @@ def test_flow_trajectory_carries_each_step_sessions_usage(repo, tmp_path, monkey
     assert [r["session"]["usage"]["reported"]["cost_usd"] for r in records
             if r["record"] == "attempt"] == [0.0025, 0.0025]
     assert records[-1]["reported_cost_usd"] == 0.005
+
+
+def test_flow_total_counts_a_harness_session_shared_by_two_attempts_once(repo):  # noqa: F811
+    """A harness cost is a running total of its session (#1271): 0.30, then 0.50, is 0.50."""
+    from garuda.observability.ledger import Ledger
+    from tests.test_reported_cost import snap
+
+    async def build(launch):
+        return StepResult(str(uuid.uuid4()), True, _block("patch", "p"))
+
+    result = asyncio.run(_runner(repo, Fake(repo, {"plan": _plan, "build": build})).run())
+    store = SessionStore()
+    first, second = (a["session_id"] for a in trajectory(store, result.flow_session)["attempts"])
+    Ledger().append_many([snap(first, "n", 1, 0.30), snap(second, "n", 2, 0.50)])
+    assert trajectory(store, result.flow_session)["summary"]["reported_cost_usd"] == 0.50

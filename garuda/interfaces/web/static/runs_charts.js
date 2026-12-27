@@ -303,7 +303,7 @@ function rcCostNoteHtml(runs) {
   var lines = [];
   if (untokened.length) {
     lines.push("<li><strong>" + rcPlural(untokened.length, "run") + "</strong> recorded no token usage, so there is " +
-               "nothing to price. External harnesses and flows do not report tokens.</li>");
+               "nothing to price. Usage has what other harnesses reported.</li>");
   }
   if (tokened) {
     lines.push("<li><strong>" + rcPlural(tokened, "run") + "</strong> recorded tokens, but Garuda knows no price for " +
@@ -328,7 +328,7 @@ function runsChartsHtml(runs) {
     if (!any) {
       body = kind === "cost" ? rcCostNoteHtml(series) :
         '<div class="rc-empty"><p>' + (kind === "tokens"
-          ? "No run recorded token counts. External harnesses and flows do not report them."
+          ? "No run recorded token counts. Usage has what other harnesses reported."
           : "No run recorded a start and an end time.") + "</p></div>";
     } else {
       body = rcPlotHtml(kind, spec.label + ", one bar per run, oldest first. Arrow keys step through the runs; Enter opens one.") +

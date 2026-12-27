@@ -576,7 +576,10 @@ function openChat(chatId, known) {
   chat.renderedSeq = 0;      // the shell is new, so every row it keeps is drawn again
   chat.liveHtml = null;
   render(chatShellHtml(chatId));
-  var draft = chatStore(CHAT_DRAFT_KEY + chatId);
+  // A task typed on the Start page waits for the first chat opened after it.
+  var draft = chatStore(CHAT_DRAFT_KEY + chatId) || chatStore("garuda_chat_first");
+  chatStore("garuda_chat_first", null);
+  if (draft) chatStore(CHAT_DRAFT_KEY + chatId, draft);
   if (draft) el("chat-task").value = draft;
   wireChat();
   renderMessageCount();
@@ -754,8 +757,11 @@ function setChatNavCount() {
     badge.id = "nav-chat-count";
     link.appendChild(badge);
   }
+  // Chat's link shows only inside Start; the approvals button carries the count everywhere.
+  if (badge.textContent !== String(count)) refreshInboxBadge();
   badge.textContent = String(count);
   badge.hidden = count === 0;
+  startWaitingPaint(count);  // Start shows it too (views_start.js)
   badge.title = count + " chat approval" + (count === 1 ? "" : "s") + " waiting";
 }
 

@@ -251,7 +251,7 @@ def main() -> int:
 
             # --- before the first task ------------------------------------------------------
             page.evaluate("SESSION_ROW_MS = 300")
-            page.goto(f"{BASE}#/sessions/{flow}", wait_until="load")
+            page.goto(f"{BASE}#/sessions/{flow}?view=all", wait_until="load")
             check("the card is there before the first task", count_is(page, card, 1))
             check("the lead turn is named", text_contains(page, now, "Lead turn 1: boss is splitting the task."))
             check("no task yet is said", "No tasks yet." in page.locator(card).inner_text()
@@ -340,7 +340,7 @@ def main() -> int:
 
             # --- the settled flows --------------------------------------------------------------
             def visit(name):
-                page.goto(f"{BASE}#/sessions/{ids[name]}", wait_until="load")
+                page.goto(f"{BASE}#/sessions/{ids[name]}?view=all", wait_until="load")
                 page.wait_for_selector("#session-result")
 
             visit("garuda")
@@ -352,11 +352,11 @@ def main() -> int:
             visit("stalled")
             check("a stopped step says why", page.locator('.orch .notice.err[data-code="flow.orchestrate_stalled"]').count() == 1
                   and page.locator('tr.orch-task[data-status="failed"]').count() == 3)
-            check("a stopped flow has no answer to point to", page.locator("#session-final").inner_text()
-                  == "The flow did not finish, so it has no result.")
+            check("a stopped flow has no answer to point to", page.locator("#session-final").count() == 0
+                  and "It did not finish." in page.locator("#run-headline").inner_text())
             check("the stop is explained once, with the command to copy",
                   page.locator("#view").inner_text().count("Every task failed in two rounds") == 1
-                  and page.locator("#session-next button.copy-fix").get_attribute("data-copy")
+                  and page.locator("#session-cause .run-command button").get_attribute("data-copy-text")
                   == f"garuda flow resume {ids['stalled']}")
             check("a failed task shows its session's own error",
                   page.locator(".orch .orch-error").all_inner_texts() == ["the agent crashed"] * 3)
@@ -378,13 +378,15 @@ def main() -> int:
                 and "reused" not in newest.locator('tr.orch-task[data-task="r1-guide"]').inner_text())
             shot("resumed")
             visit("plain")
-            check("a session without the step has no card and no host", page.locator(
-                ".orch, #session-orchestrate-host").count() == 0)
+            check("a session without the step has no card and no host", page.locator(".orch").count() == 0
+                  and page.locator("#session-orchestrate-host").inner_html() == "")
             page.goto(f"{BASE}#/runs/{flow}", wait_until="load")
             check("the trace page sums it up too", count_is(page, ".orch-attempt-line", 1))
             visit_trace = page.inner_text("#view")
             check("the trace shows the task table, like the session page",
-                  page.locator("#flow-tasks tr.orch-task").count() > 0, str(page.locator("#flow-tasks").count()))
+                  page.locator(".orch tr.orch-task").count() > 0, str(page.locator(".orch").count()))
+            page.click("#run-tab-details")
+            visit_trace = page.inner_text("#view")
             check("Measured says the figure is only the lead's first prompt",
                   "lead's first prompt only" in visit_trace)
             check("nothing left this dashboard", all(url.startswith(BASE) for url in asked),

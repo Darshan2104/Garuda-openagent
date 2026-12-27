@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from browser_support import launch
+from browser_support import launch, open_usage_details
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8899/")
@@ -37,7 +37,7 @@ with sync_playwright() as p:
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
 
     # --- the asking session: nested lanes, rolled-up usage once ---------------------------------
-    page.goto(f"{BASE}#/runs/{ASKER}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{ASKER}?tab=details", wait_until="load")
     page.wait_for_selector("#consults-panel")
     lanes = {li.get_attribute("data-request"): li for li in page.locator("li.consult-lane").all()}
     status = {k: v.get_attribute("data-status") for k, v in lanes.items()}
@@ -72,7 +72,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(SHOTS / "consult-lanes.png"))
 
     # --- a consult that could not be reaped: quarantined, no receipt, changes unknown ---------------
-    page.goto(f"{BASE}#/runs/{STUCK}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{STUCK}?tab=details", wait_until="load")
     page.wait_for_selector("#consults-panel")
     stuck = page.locator("li.consult-lane").first
     text = stuck.inner_text()
@@ -82,7 +82,7 @@ with sync_playwright() as p:
 
     # --- the consulted child is its own session, marked --------------------------------------------------
     page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("tr.session-row")  # rows arrive after the table renders
+    page.wait_for_selector("li.act-row")  # rows arrive after the table renders
     check("the child session is marked as a consult", page.get_by_text("consult", exact=True).count() >= 1)
 
     # --- setup: grants, ceilings and per-adapter transport status -------------------------------------------
@@ -97,6 +97,7 @@ with sync_playwright() as p:
 
     # --- usage: grouped by origin, adding up to the total --------------------------------------------------------
     page.goto(f"{BASE}#/usage?range=24h", wait_until="load")
+    open_usage_details(page)
     page.wait_for_selector("#origin-table")
     origin = {r.inner_text().split("\t")[0]: r.inner_text().split("\t") for r in page.locator("#origin-table tbody tr").all()}
     check("usage is grouped by origin", set(origin) == {"run", "consult"}, str(origin))

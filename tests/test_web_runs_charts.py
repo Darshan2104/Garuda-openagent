@@ -155,3 +155,10 @@ console.log(JSON.stringify({gap, full, low}));
     assert out["gap"]["where"] == "line" and out["gap"]["x"] == 557 and out["gap"]["y"] == 95
     assert out["full"]["where"] == "top" and out["full"]["y"] < 18
     assert out["low"] == {"where": "line", "x": 592, "y": 95}
+
+
+def test_a_time_never_shows_sixty_seconds():
+    """``39m 60s`` was on the Numbers page: the seconds were rounded after the minutes were cut."""
+    out = _node("""console.log(JSON.stringify(
+[900, 59949, 59999, 60000, 2399900, 2400000, 732000].map(ms => context.fmt.duration(ms))));""")
+    assert out == ["900ms", "59.9s", "1m", "1m", "40m", "40m", "12m 12s"]

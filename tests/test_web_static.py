@@ -141,8 +141,9 @@ def test_session_row_renders_spend_chips_as_escaped_text():
         pytest.skip("Node is required to execute the shipped session row renderer")
     script = r"""
 const fs = require("fs"), vm = require("vm");
-const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}});
-for (const name of ["core.js", "views_sessions.js"]) {
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const hostile = '<img src=x onerror="window.__pwned=1">';
@@ -152,9 +153,11 @@ const spend = {state: "recorded", scope: hostile, max_tokens: 400000, max_cost_u
   unreported_failed_attempts: 0, estimated_token_calls: 0, refused: 0,
   inherited: {source: hostile, inherited_tokens: null}};
 const row = {session_id: "s", label: "completed", state: {}, workspace: null,
-  usage: "unknown", cost: "unknown", spend: spend, self_check: {status: "no_evidence"}};
-const html = context.sessionRowHtml(row);
-const detailHtml = context.sessionResultHtml(row) + context.sessionUsageHtml(row, true);
+  usage: "unknown", cost: "unknown", spend: spend, self_check: {status: "no_evidence"},
+  run: {}, activity: {status: "completed", flow: null, models: [], stop: null}};
+const html = context.activityRowHtml(row);
+const detailHtml = context.sessionResultHtml(row) + context.runFactsHtml(row) + context.sessionEvidenceHtml(row) +
+  context.sessionUsageHtml(row, true);
 // Every projected value goes through the same escaping boundary, including counters/caps.
 for (const key of Object.keys(spend)) {
   if (!["state", "cost_status", "inherited"].includes(key)) spend[key] = hostile;
@@ -162,7 +165,9 @@ for (const key of Object.keys(spend)) {
 spend.inherited.inherited_tokens = hostile;
 row.task = hostile;
 row.name = hostile;
-const hostileHtml = context.sessionRowHtml(row);
+row.activity.flow = hostile;
+row.activity.models = [hostile];
+const hostileHtml = context.activityRowHtml(row);
 const hostileDetail = context.sessionUsageHtml(row, true) + context.sessionOverviewHtml(row);
 console.log(JSON.stringify({html, hostileHtml, detailHtml, hostileDetail}));
 """
@@ -170,11 +175,11 @@ console.log(JSON.stringify({html, hostileHtml, detailHtml, hostileDetail}));
     assert result.returncode == 0, result.stderr
     rendered = json.loads(result.stdout)
     html, detail = rendered["html"], rendered["detailHtml"]
-    assert 'data-chip="self-check"><span class="chip-k">self-check:</span> no_evidence' in html
+    # A finished run nothing verified says so; its self-check and spend are on its own page.
+    assert ">Done</span>" in html and ">Not verified</span>" in html
+    assert 'data-fact="self-check"><dt>Self-check</dt><dd><b>no evidence</b>' in detail
     assert 'data-chip="self-check"><span class="chip-k">self-check:</span> no_evidence' in detail
-    # The list carries the spend gate as one line; every chip stays on the session page.
-    assert "spend 80 / 400.0k tokens · ≥ $0.0300 (lower bound) of $2.0000 cap" in html
-    assert "data-chip=\"token cap\"" not in html
+    assert "data-chip" not in html
     assert 'data-chip="token cap"><span class="chip-k">token cap:</span> 400000' in detail
     assert 'data-chip="scope"><span class="chip-k">scope:</span> &lt;img' in detail
     assert 'data-chip="cost"><span class="chip-k">cost:</span> unknown' in detail
@@ -203,7 +208,10 @@ const ledger = {note: "ledger loaded", measures: {native_calls: 7, acp_turns: 0,
   excluded: {snapshots: 0, reason: "none"},
   median: {tokens_per_native_call: null, native_call_duration_ms: null},
   work_type_share: {unit: "native calls", denominator: 7, excluded_acp_turns: 0, rows: []},
-  harness_model: [], daily: [], by_role: [], by_origin: [], by_project: []};
+  harness_model: [], daily: [], by_role: [], by_origin: [], by_project: [],
+  limits: [], active_sessions: 0, overview: {lead: "none", native: false, harnesses: [], models: [],
+    buckets: [], bucket_seconds: 86400, tokens: {state: "none"}, metered: {state: "none"},
+    reported: {state: "none"}}};
 const hostile = '<img src=x onerror="window.__pwned=1">';
 let finishSessions;
 const sessions = new Promise(resolve => { finishSessions = resolve; });
@@ -212,6 +220,7 @@ const context = vm.createContext({sessionStorage: {getItem: () => ""}, location:
   document, fetch: path => {
     if (path === "/api/usage?range=7d") return Promise.resolve(response(true, 200, ledger));
     if (path === "/api/sessions?limit=200") return sessions;
+    if (path === "/api/usage/history") return Promise.resolve(response(false, 503, {error: {message: hostile}}));
     throw new Error("unexpected request " + path);
   }});
 for (const name of ["core.js", "charts.js", "views_sessions.js", "views_usage.js"]) {
@@ -234,8 +243,28 @@ for (const name of ["core.js", "charts.js", "views_sessions.js", "views_usage.js
     assert "Could not load usage" not in rendered["html"]
     snapshot_html = "".join(node["innerHTML"] for node in rendered["nodes"].values())
     assert "spend snapshots unavailable" in snapshot_html
+    assert "All-time figures could not be read" in rendered["nodes"]["usage-history"]["innerHTML"]
     assert "No recorded spend snapshots." not in snapshot_html
     assert "&lt;img" in snapshot_html
     assert "<img" not in snapshot_html
     assert rendered["nodes"]["export-csv"]["click"] is True
     assert rendered["nodes"]["export-json"]["click"] is True
+
+
+def test_every_page_belongs_to_exactly_one_place():
+    """index.html is the table of the five places (#1268). A page whose section no place owns
+    would open with nothing marked and, once out of the sub-navigation, be unreachable."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    router = (STATIC_DIR / "router.js").read_text(encoding="utf-8")
+    places = re.findall(r'<a class="place" href="#/([a-z]*)" data-place="([a-z]+)" data-owns="([a-z ]+)"', html)
+    assert [name for _, name, _ in places] == ["home", "start", "activity", "usage", "connections"]
+    owned = [section for _, _, owns in places for section in owns.split()]
+    assert len(owned) == len(set(owned)), owned
+    routed = set(re.findall(r"\[/\^#\\/([a-z]+)", router)) | {"start", "activity", "connections", "overview"}
+    assert routed - {"inbox"} == set(owned)  # Approvals is the button in the top bar
+    for href, name, owns in places:
+        assert (href or "overview") in owns.split(), name
+    for place, block in re.findall(r'<nav class="subnav" data-place="([a-z]+)".*?>(.*?)</nav>', html, re.S):
+        owns = next(owns for _, name, owns in places if name == place).split()
+        for href, section in re.findall(r'<a href="#/([a-z]+)" class="nav-link" data-nav="([a-z]+)"', block):
+            assert href == section and section in owns, section

@@ -486,8 +486,10 @@ Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
 
 **What happens**
 
-- **Usage** totals the last 24 hours, 7 days or 30 days by work type, by
-  harness and model, by role and by project, and exports CSV or JSON. Native
+- **Usage** shows what you used in the last 24 hours, 7 days or 30 days, what it
+  cost, the split by model and your limits. **Details and export** has the
+  tables by work type, harness and model, role and project, and the CSV and
+  JSON export. Native
   calls, external-harness turns and snapshots are different units and are
   never added together. An unknown price reads *unknown*, never zero.
 - **Providers** has a card per harness and API provider: installed or not, the

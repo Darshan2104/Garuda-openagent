@@ -36,9 +36,10 @@ COMPILER_VERSION = 1
 def _manifest_for_digest(manifest) -> dict:
     """A manifest as the configuration digest sees it: everything a run uses.
 
-    The dashboard's login and logout commands (``login.argv``/``login.logout_argv``)
-    never take part in a run, so adding or changing one must not make a saved preview
-    stale; the login block keeps exactly the fields it had before they existed."""
+    The dashboard's login, logout and status commands (``login.argv``,
+    ``login.logout_argv``, ``login.device_argv``, ``login.status``) never take part in a
+    run, so adding or changing one must not make a saved preview stale; the login block
+    keeps exactly the fields it had before they existed."""
     data = asdict(manifest)
     data["login"] = {"flow": manifest.login.flow, "instructions": manifest.login.instructions}
     return data

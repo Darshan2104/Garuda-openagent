@@ -251,9 +251,10 @@ var fmt = {
   duration: function (ms) {
     if (ms === null || ms === undefined) return "—";
     if (ms < 1000) return Math.round(ms) + "ms";
-    if (ms < 60000) return (ms / 1000).toFixed(1) + "s";
-    var minutes = Math.floor(ms / 60000);
-    var seconds = Math.round((ms % 60000) / 1000);
+    if (ms < 59950) return (ms / 1000).toFixed(1) + "s";
+    var total = Math.round(ms / 1000);  // rounded first, so 39m 59.9s is "40m", not "39m 60s"
+    var minutes = Math.floor(total / 60);
+    var seconds = total % 60;
     return minutes + "m" + (seconds ? " " + seconds + "s" : "");
   },
   when: function (iso) {

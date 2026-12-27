@@ -167,6 +167,27 @@ def rate_limit_fields(info: Any, *, validated: bool = False) -> dict[str, Any]:
     return out
 
 
+_TURN_TOKENS = (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens"),
+                ("cachedReadTokens", "cache_read_tokens"),
+                ("cachedWriteTokens", "cache_write_tokens"), ("totalTokens", "total_tokens"))
+
+
+def turn_usage_fields(usage: Any) -> dict[str, int]:
+    """The token counts of a ``session/prompt`` response's ``usage`` (#1271), as reported.
+
+    Empty unless input, output and total are whole numbers and at least one count is above
+    zero: Claude's adapter answers a cancelled turn with zeros although the turn cost money,
+    so "all zero" means "not counted", never "free".
+    """
+    if not isinstance(usage, dict):
+        return {}
+    out = {name: usage[key] for key, name in _TURN_TOKENS
+           if type(usage.get(key)) is int and usage[key] >= 0}
+    if not {"input_tokens", "output_tokens", "total_tokens"} <= set(out) or not any(out.values()):
+        return {}
+    return out
+
+
 def reset_time_text(resets_at: int) -> str:
     """``2026-11-26 15:00 UTC`` for an epoch-seconds reset time."""
     return datetime.fromtimestamp(resets_at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

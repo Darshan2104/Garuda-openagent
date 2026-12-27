@@ -43,6 +43,8 @@ ON_COLOUR = (
     ("surface", "st-pause-dot", "number in a paused pipeline marker"),
     ("surface", "st-crash-dot", "number in a quarantined pipeline marker"),
     ("surface", "text", "active state filter chip"), ("bg", "text", "toast"),
+    ("on-lit", "lit", "text on the step or task working now"),
+    ("text", "surface-3", "text on a segmented control's track"),
     ("surface", "err", "error fill"), ("bg", "err", "error fill on the page"),
     *((("surface", fam, "glyph on a tool-family chip")) for fam in FAMILIES),
     *((f"st-{s}", f"st-{s}-bg", f"{s} word on its tint") for s in STATES),
@@ -58,6 +60,14 @@ MARKS = (
     ("accent", "surface", "active tab underline"),
     ("chart-1", "surface", "chart series 1"), ("chart-2", "surface", "chart series 2"),
     ("chart-5", "surface", "failed bar"),
+    # The flow picture is drawn on the page itself, not on a card.
+    *((f"st-{s}-dot", "bg", f"{s} marker in the flow picture") for s in STATES),
+    *(("lit", bg, "the block that is working now") for bg in SURFACES),
+    ("accent", "bg", "finished line in the flow picture"),
+    ("st-wait-dot", "st-wait-bg", "edge of an approval waiting for an answer"),
+    ("accent", "surface-3", "limit meter fill"), ("st-wait", "surface-3", "limit meter, nearly used up"),
+    *((f"series-{n}", bg, f"model {n} in a split bar") for n in (1, 2, 3, 4, 5, "rest")
+      for bg in ("bg", "surface")),
     # The live step's context-occupancy meter: the run colour on the meter track.
     ("st-run-dot", "surface-3", "context meter fill"),
 )

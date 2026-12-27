@@ -247,9 +247,10 @@ with sync_playwright() as p:
     page.wait_for_timeout(2000)   # observation: two poll ticks
     if not (last_turn(page)["activity"] or {}).get("open"):
         problems.append("an expanded turn closed again on a poll")
-    page.click("a[data-nav='runs']")
+    page.click(".place[data-place='activity']")
     settle(page, "() => !document.querySelector('#chat-form, #view .loading')")
-    page.click("#nav-chat")
+    page.click(".place[data-place='start']")
+    page.click("#view a[href='#/chat']")
     page.wait_for_selector("#chat-form", timeout=10_000)
     settle(page, "() => document.querySelectorAll('#chat-rows .chat-turn').length >= 2")
     if not (last_turn(page)["activity"] or {}).get("open"):
@@ -455,7 +456,8 @@ with sync_playwright() as p:
 
     # --- the Approvals page names the chat's permission and message, and links to it -------------
     ask("clean up from the inbox")
-    page.click("a[data-nav='inbox']")
+    page.click("#approvals-button")
+    page.click("#approvals-sheet a[href='#/inbox']")
     page.wait_for_selector(".approval-item [data-open-chat]", timeout=10_000)
     row = page.inner_text(".approval-item")
     print("approval row:", row.replace("\n", " | "))

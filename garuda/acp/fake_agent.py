@@ -424,8 +424,10 @@ def main(argv: list[str] | None = None) -> int:
                     state["session_id"] = session_id
                     state["prompts"] = []  # a new session starts with no history
                     _save_state(args.state_file, state)
-                elif profile in MULTI_TURN_PROFILES or profile in ("fault", "scripted"):
-                    session_id = f"fake-s{sessions}-{os.getpid()}"  # a fresh process is a new session
+                elif (profile in MULTI_TURN_PROFILES or args.report_usage
+                      or profile in ("fault", "scripted", "usage-rising")):
+                    # A fresh process is a new session; a cost is a running total of one (#1271).
+                    session_id = f"fake-s{sessions}-{os.getpid()}"
                 else:
                     session_id = f"fake-s{sessions}"
                 if profile == "config-options" or args.delegate:

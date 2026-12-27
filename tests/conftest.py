@@ -100,6 +100,17 @@ _SHIPPED_PROBES = frozenset(
     for path in (Path(__file__).resolve().parents[1] / "garuda" / "acp" / "builtin").glob("*.json")
     for argv in [(json.loads(path.read_text()).get("auth_probe") or {}).get("argv") or []]
     if argv)
+#: Status commands only the dashboard runs. The whole command, not its program: the same
+#: program's version check is what other tests fake on PATH.
+_SHIPPED_STATUS = frozenset(
+    tuple(status["argv"])
+    for path in (Path(__file__).resolve().parents[1] / "garuda" / "acp" / "builtin").glob("*.json")
+    for status in [(json.loads(path.read_text()).get("login") or {}).get("status")]
+    if status)
+
+
+def _is_shipped_probe(argv) -> bool:
+    return bool(argv) and (argv[0] in _SHIPPED_PROBES or tuple(argv) in _SHIPPED_STATUS)
 
 
 @pytest.fixture(autouse=True)
@@ -124,13 +135,13 @@ def _no_real_harness_login_check(monkeypatch):
     real = login_probe._run
 
     def run(argv, timeout):
-        return None if argv and argv[0] in _SHIPPED_PROBES else real(argv, timeout)
+        return None if _is_shipped_probe(argv) else real(argv, timeout)
 
     monkeypatch.setattr(login_probe, "_run", run)
     real_probe = catalog._run_probe
 
     def run_probe(argv, *, timeout):
-        return None if argv and argv[0] in _SHIPPED_PROBES else real_probe(argv, timeout=timeout)
+        return None if _is_shipped_probe(argv) else real_probe(argv, timeout=timeout)
 
     monkeypatch.setattr(catalog, "_run_probe", run_probe)
 

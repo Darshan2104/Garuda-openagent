@@ -151,7 +151,7 @@ def test_warm_up_fills_the_session_cache_and_the_discovery_memo(tmp_path, monkey
     setups = []
     monkeypatch.setattr(warmup, "_setup", lambda workspace: setups.append(workspace))
     timings = warmup.warm(ctx, threading.Event())
-    assert set(timings) == {"sessions", "discovery", "summaries", "setup"}
+    assert set(timings) == {"sessions", "discovery", "summaries", "activity", "setup"}
     assert store.reads == 5 and ctx.discovery.probes == 1 and setups == [str(ctx.workspace)]
     # The first request then reads nothing again.
     body(call(ctx, "/api/sessions"))
@@ -188,7 +188,7 @@ def test_a_failing_warm_up_step_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr("garuda.interfaces.web.discovery.discover",
                         lambda manifests, disabled=(): (_ for _ in ()).throw(RuntimeError("no")))
     monkeypatch.setattr(warmup, "_setup", lambda workspace: None)
-    assert set(warmup.warm(ctx, threading.Event())) == {"sessions", "summaries", "setup"}
+    assert set(warmup.warm(ctx, threading.Event())) == {"sessions", "summaries", "activity", "setup"}
 
 
 # --- the session page's block, rendered by the shipped script --------------------------------
@@ -200,8 +200,9 @@ def _node(script: str) -> dict:
         pytest.skip("Node is required to execute the shipped session renderer")
     prelude = r"""
 const fs = require("fs"), vm = require("vm");
-const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}});
-for (const name of ["core.js", "views_sessions.js"]) {
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 """

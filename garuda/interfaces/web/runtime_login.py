@@ -1,7 +1,8 @@
 """Log in to a harness from the dashboard by running its own documented login command.
 
-The Runtimes page's **Log in** (and, where the vendor documents one, **Log out**) button
-runs exactly the manifest's ``login.argv`` / ``login.logout_argv`` — the command the
+**Log in** (and, where the vendor documents one, **Log out**) on the Connections page
+runs exactly the manifest's ``login.argv`` / ``login.logout_argv`` (or ``login.device_argv``,
+the vendor's sign-in with a code) — the command the
 user would otherwise type, e.g. ``claude auth login`` — under a pseudo-terminal owned
 by this dashboard process, and streams what it prints to the browser. Nothing else:
 
@@ -12,7 +13,10 @@ by this dashboard process, and streams what it prints to the browser. Nothing el
 * **The command is the manifest's.** The argv comes only from the trusted manifest
   (built-in or the user's global settings). The browser names a runtime id and nothing
   else; what the user types is written to the command's terminal as input, never placed
-  on a command line, and no shell is involved.
+  on a command line, and no shell is involved. A menu is answered by naming one of the
+  options on the screen (:mod:`terminal_prompts`); the arrow keys are sent from here.
+* **An API key or a password is never taken.** When the command asks for one, input is
+  refused and the page says to answer it in a terminal.
 * **What streams is redacted.** The transcript lives in memory only, bounded, and every
   read of it is passed through :func:`garuda.context.redact.redact_text`; what the user
   typed (a pasted authorization code) is masked in the echo. Only "started" and
@@ -42,6 +46,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -50,6 +55,8 @@ try:  # POSIX terminals only; elsewhere a start is refused with a reason
     import termios
 except ImportError:  # pragma: no cover - Windows
     fcntl = termios = None  # type: ignore[assignment]
+
+from garuda.interfaces.web.terminal_prompts import CHOICE, SECRET, TEXT, prompt_in
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +83,7 @@ TERMINATE_GRACE_SECONDS = 3.0
 
 RUNNING, CHECKING = "running", "checking"
 SUCCEEDED, FAILED, CANCELLED, TIMED_OUT = "succeeded", "failed", "cancelled", "timed_out"
-ACTIONS = ("login", "logout")
+ACTIONS = ("login", "logout", "device-login")
 
 
 class LoginRefused(Exception):
@@ -93,7 +100,8 @@ def command_for(manifest, action: str) -> tuple[str, ...] | None:
     login = getattr(manifest, "login", None)
     if login is None:
         return None
-    argv = login.argv if action == "login" else login.logout_argv
+    argv = {"login": login.argv, "logout": login.logout_argv,
+            "device-login": login.device_argv}.get(action)
     return tuple(argv) if argv else None
 
 
@@ -114,8 +122,11 @@ _URL_TRAIL = ".,;:!?)]}'\""
 #: A device / one-time code: groups of capitals and digits joined by dashes, on a line
 #: that says "code" (``ABCD-EFGH``, ``WDJB-MJHT``, ``1A2B-3C4D5``).
 _DEVICE_CODE = re.compile(r"\b[A-Z0-9]{4,10}(?:-[A-Z0-9]{3,10})+\b")
-#: The command's last line reads as a question for the user.
-_PROMPT = re.compile(r"(?i)(?:[:>?]\s*$|\bpaste\b|\benter\b|\bpress\b|\btype\b)")
+#: A line that holds nothing but such a code (Codex prints it under "Enter this one-time code").
+_CODE_LINE = re.compile(r"^\W*([A-Z0-9]{4,10}(?:-[A-Z0-9]{3,10})+)\W*$")
+#: Keys sent for a menu, and how long the command may take to draw the result of one.
+_DOWN, _UP = b"\x1b[B", b"\x1b[A"
+MENU_REDRAW_SECONDS = 2.0
 
 
 def _number(params: str, default: int = 1) -> int:
@@ -214,10 +225,32 @@ def links_in(text: str) -> list[str]:
     return found
 
 
+def sign_in_link(links: list[str]) -> str | None:
+    """The page to open: the first address that is not this computer's own. A command that
+    waits for the browser on ``localhost`` prints that address too, and it opens nothing."""
+    from urllib.parse import urlsplit
+
+    for url in links:
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            continue
+        if host not in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+            return url
+    return None
+
+
 def codes_in(text: str) -> list[str]:
-    """Device or one-time codes printed on a line that mentions a code."""
+    """Device or one-time codes printed on a line that mentions a code, or alone on the
+    line under one."""
     found: list[str] = []
+    said = False
     for line in text.splitlines():
+        alone = _CODE_LINE.match(line) if said else None
+        if alone and any(c.isalpha() for c in alone.group(1)) and alone.group(1) not in found:
+            found.append(alone.group(1))
+        if line.strip():
+            said = "code" in line.lower()
         if "code" not in line.lower():
             continue
         bare = _URL.sub(" ", line)
@@ -226,6 +259,22 @@ def codes_in(text: str) -> list[str]:
             if any(c.isalpha() for c in value) and value not in found:
                 found.append(value)
     return found
+
+
+def _row(prompt: dict[str, Any], label: str) -> int | None:
+    """Where ``label`` is in the menu. A menu may write a hint after the row it marks
+    (``OpenAI`` reads ``OpenAI (work account)`` once marked); that is still the same row."""
+    options, active = prompt["options"], prompt["active"]
+    if label in options:
+        return options.index(label)
+    if active is not None and options[active].startswith(label + " ("):
+        return active
+    return None
+
+
+def takes_text(prompt: dict[str, Any] | None) -> bool:
+    """Whether a typed line answers ``prompt``: not a menu of arrow keys, never a secret."""
+    return prompt is not None and (prompt["kind"] == TEXT or prompt["keys"] == "number")
 
 
 # --- one login -------------------------------------------------------------------------
@@ -256,6 +305,10 @@ class LoginSession:
     #: Set, under ``lock``, before the master fd is closed: no write may use a reused fd.
     fd_closed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+    #: Held while a menu is being answered: two clicks never send keys at once.
+    driving: threading.Lock = field(default_factory=threading.Lock)
+    #: The filter typed into a menu, with the menu's title it belongs to.
+    search: tuple[str, str] = ("", "")
     _visible_cache: tuple[int, int, str] | None = None
 
     @property
@@ -276,20 +329,23 @@ class LoginSession:
         self._visible_cache = (*key, text)
         return text
 
-    def awaiting_input(self, now: float) -> bool:
-        """The command is running, quiet, and its last line reads as a question. Caller
-        holds ``lock``."""
+    def asking(self, now: float) -> dict[str, Any] | None:
+        """The question the command is waiting on (``terminal_prompts``), or ``None``: it is
+        running and quiet, and its screen ends with one. Caller holds ``lock``."""
         if self.state != RUNNING or self.fd_closed or now - self.last_output_at < 0.3:
-            return False
-        output = self._visible()
-        last_line = next((line for line in reversed(output.splitlines()) if line.strip()), "")
-        return bool(last_line) and bool(_PROMPT.search(last_line))
+            return None
+        return prompt_in(self._visible())
+
+    def awaiting_input(self, now: float) -> bool:
+        """The command takes one typed line now. Caller holds ``lock``."""
+        return takes_text(self.asking(now))
 
     def snapshot(self, now: float) -> dict[str, Any]:
         with self.lock:
             output = self._visible()
             state = self.state
-            awaiting = self.awaiting_input(now)
+            prompt = self.asking(now)
+            links = links_in(output)
             return {
                 "login_id": self.login_id,
                 "runtime_id": self.runtime_id,
@@ -304,9 +360,11 @@ class LoginSession:
                 "error": self.error,
                 "login_check": self.login_check,
                 "output": output[-MAX_TRANSCRIPT_CHARS:],
-                "links": links_in(output),
+                "links": links,
+                "sign_in_link": sign_in_link(links),
                 "codes": codes_in(output),
-                "awaiting_input": awaiting,
+                "awaiting_input": takes_text(prompt),
+                "prompt": prompt,
                 "version": self.version,
             }
 
@@ -415,7 +473,7 @@ class LoginManager:
 
     def start(self, manifest, action: str = "login") -> dict[str, Any]:
         if action not in ACTIONS:
-            raise LoginRefused("invalid_request", "`action` must be login or logout.", 400)
+            raise LoginRefused("invalid_request", "`action` must be login, logout or device-login.", 400)
         argv = command_for(manifest, action)
         if argv is None:
             instructions = getattr(getattr(manifest, "login", None), "instructions", "") or ""
@@ -573,13 +631,14 @@ class LoginManager:
     def _recheck(self, manifest) -> dict:
         """The runtime's existing login probe, run now (the Refresh login checks path)."""
         from garuda.acp import login_refresh
-        from garuda.acp.login_probe import probe_login
+        from garuda.acp.login_probe import for_dashboard, probe_login
         from garuda.interfaces.web.providers import login_readings
 
+        checked = for_dashboard(manifest)
         try:
-            if manifest.auth_probe is not None:
-                login_refresh.forget(manifest.auth_probe.argv)  # it may have just changed
-            probe_login(manifest, cache_ttl=0, run=self.probe_run)
+            if checked.auth_probe is not None:
+                login_refresh.forget(checked.auth_probe.argv)  # it may have just changed
+            probe_login(checked, cache_ttl=0, run=self.probe_run)
         except Exception:  # noqa: BLE001 - the reading below says "not checked"
             logger.warning("Login probe for %s failed after login", manifest.runtime_id,
                            exc_info=True)
@@ -588,7 +647,7 @@ class LoginManager:
     @staticmethod
     def _verdict(session: LoginSession, code: int | None, check: dict) -> tuple[str, str | None]:
         state = check.get("state")
-        wanted = "authenticated" if session.action == "login" else "logged_out"
+        wanted = "logged_out" if session.action == "logout" else "authenticated"
         if code == 0 and state in (wanted, "no_probe"):
             return SUCCEEDED, None
         if code != 0:
@@ -634,35 +693,148 @@ class LoginManager:
             raise LoginRefused("invalid_request",
                                f"`text` must be at most {MAX_INPUT_BYTES} bytes; it is "
                                f"{len(data)}.", 400)
-        # A carriage return is Enter for a raw-mode prompt and, through the terminal's ICRNL,
-        # a newline for a line-mode one.
-        data += b"\r"
         with session.lock:  # the fd cannot be closed (and reused) while this writes
-            if session.state != RUNNING or session.fd_closed:
-                raise LoginRefused("login_finished", "This login is no longer running.")
-            if not session.awaiting_input(time.time()):
+            self._require_running(session)
+            prompt = session.asking(time.time())
+            if prompt is not None and prompt["kind"] == SECRET:
+                raise LoginRefused("secret_input",
+                                   "The login command asks for an API key or a password. Garuda "
+                                   "takes neither in the browser; answer it in a terminal.")
+            if not takes_text(prompt):
                 raise LoginRefused("not_awaiting_input",
                                    "The login command is not asking for input right now.")
             if len(text) >= 4:
                 session.typed.append(text)
-            session.last_seen = time.time()
-            sent = 0
-            deadline = time.monotonic() + INPUT_WRITE_SECONDS
-            while sent < len(data):
-                try:
-                    sent += os.write(session.master_fd, data[sent:])
-                    continue
-                except BlockingIOError:
-                    pass
-                except OSError as exc:
-                    raise LoginRefused("login_finished", f"The login command is gone: {exc}") from None
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise LoginRefused("input_not_read",
-                                       "The login command is not reading its input; cancel it "
-                                       "and try again." + (" Part of the line was sent." if sent else ""))
-                select.select([], [session.master_fd], [], min(left, 0.1))
+            # A carriage return is Enter for a raw-mode prompt and, through the terminal's
+            # ICRNL, a newline for a line-mode one.
+            self._write(session, data + b"\r")
         return session.snapshot(time.time())
+
+    @staticmethod
+    def _require_running(session: LoginSession) -> None:
+        if session.state != RUNNING or session.fd_closed:
+            raise LoginRefused("login_finished", "This login is no longer running.")
+
+    @staticmethod
+    def _write(session: LoginSession, data: bytes) -> None:
+        """Send ``data`` to the command's terminal, or refuse. Caller holds ``lock``."""
+        session.last_seen = time.time()
+        sent = 0
+        deadline = time.monotonic() + INPUT_WRITE_SECONDS
+        while sent < len(data):
+            try:
+                sent += os.write(session.master_fd, data[sent:])
+                continue
+            except BlockingIOError:
+                pass
+            except OSError as exc:
+                raise LoginRefused("login_finished", f"The login command is gone: {exc}") from None
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise LoginRefused("input_not_read",
+                                   "The login command is not reading its input; cancel it "
+                                   "and try again." + (" Part of the line was sent." if sent else ""))
+            select.select([], [session.master_fd], [], min(left, 0.1))
+
+    # -- menus -----------------------------------------------------------------------
+
+    def choose(self, runtime_id: str, login_id: str, label: str) -> dict[str, Any]:
+        """Pick the option called ``label`` from the menu on the command's screen.
+
+        The browser names an option, never a key. The selection is moved one row at a time,
+        each move confirmed on the screen, and Enter is sent only while the marked row is
+        ``label``: a menu that changed meanwhile is refused, not answered by position."""
+        session = self._find(runtime_id, login_id)
+        if not isinstance(label, str) or not label:
+            raise LoginRefused("invalid_request", "`choose` must name an option.", 400)
+        with self._driving(session):
+            prompt = self._menu(session)
+            if prompt["options"].count(label) != 1:
+                raise LoginRefused("no_such_option", "That option is not on the list any more.")
+            title = prompt["title"]
+            if prompt["keys"] == "number":
+                with session.lock:
+                    self._require_running(session)
+                    self._write(session, b"%d\r" % (prompt["options"].index(label) + 1))
+                return session.snapshot(time.time())
+            for _ in range(2 * len(prompt["options"]) + 2):
+                at, target = prompt["active"], _row(prompt, label)
+                if at is None or target is None or prompt["title"] != title:
+                    break
+                with session.lock:
+                    self._require_running(session)
+                    self._write(session, b"\r" if at == target else _DOWN if target > at else _UP)
+                if at == target:
+                    return session.snapshot(time.time())
+                prompt = self._redrawn(session, prompt)
+            raise LoginRefused("menu_not_moving", "The menu did not react. Cancel and try again, "
+                               "or run the command in a terminal.")
+
+    def search(self, runtime_id: str, login_id: str, text: str) -> dict[str, Any]:
+        """Type into the menu's own search line; nothing is chosen.
+
+        ``text`` may only add to what was typed before. Under ``TERM=dumb`` a Node command
+        has no backspace, so another word needs the command started again."""
+        session = self._find(runtime_id, login_id)
+        if not isinstance(text, str) or len(text) > 64 or not all(c.isprintable() for c in text):
+            raise LoginRefused("invalid_request", "`search` must be up to 64 printable characters.", 400)
+        with self._driving(session):
+            prompt = self._menu(session)
+            if not prompt["search"]:
+                raise LoginRefused("not_awaiting_input", "This list has no search.")
+            before = session.search[1] if session.search[0] == prompt["title"] else ""
+            if not text.startswith(before):
+                raise LoginRefused("search_restart", "The search cannot be changed, only made "
+                                   "longer. Start again to search for something else.")
+            if text != before:
+                with session.lock:
+                    self._require_running(session)
+                    self._write(session, text[len(before):].encode("utf-8"))
+                session.search = (prompt["title"], text)
+                self._redrawn(session, prompt, must=False)
+        return session.snapshot(time.time())
+
+    @staticmethod
+    @contextmanager
+    def _driving(session: LoginSession):
+        if not session.driving.acquire(blocking=False):
+            raise LoginRefused("busy", "The last choice is still being sent.")
+        try:
+            yield
+        finally:
+            session.driving.release()
+
+    def _menu(self, session: LoginSession) -> dict[str, Any]:
+        """The menu on the screen now, or a refusal. Waits a moment for a redraw to settle."""
+        deadline = time.monotonic() + MENU_REDRAW_SECONDS
+        while True:
+            with session.lock:
+                self._require_running(session)
+                prompt = session.asking(time.time())
+            if prompt is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        if prompt is None or prompt["kind"] != CHOICE:
+            raise LoginRefused("not_awaiting_input", "The login command shows no list right now.")
+        return prompt
+
+    def _redrawn(self, session: LoginSession, before: dict[str, Any], *,
+                 must: bool = True) -> dict[str, Any]:
+        """The menu once it differs from ``before``. One that never does is refused, unless
+        not ``must``: a filter may leave the same rows."""
+        deadline = time.monotonic() + MENU_REDRAW_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.03)
+            with session.lock:
+                self._require_running(session)
+                prompt = prompt_in(session._visible())
+            if prompt is not None and prompt["kind"] == CHOICE and prompt != before \
+                    and (prompt["active"] is not None or not prompt["options"]):
+                return prompt
+        if not must:
+            return before
+        raise LoginRefused("menu_not_moving", "The menu did not react. Cancel and try again, "
+                           "or run the command in a terminal.")
 
     def cancel(self, runtime_id: str, login_id: str) -> dict[str, Any]:
         session = self._find(runtime_id, login_id)

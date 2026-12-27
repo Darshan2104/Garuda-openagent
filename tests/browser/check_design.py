@@ -10,9 +10,8 @@ fixtures (``GARUDA_CHECK_BASE``) and, for the run traces, the inspector's dashbo
   its own (a pill whose state rule went missing renders as plain body text);
 * **chips stay on one line**: every ``.chip[data-chip]`` reads ``key: value`` in ``innerText``
   without a line break (a flex chip once split ``verification: unavailable``);
-* **every tab in the top bar**: from 1221 px (the narrowest width with every tab in the bar)
-  up, no tab runs under the version text or the buttons right of it, read-only and
-  read-write (where Chat shows);
+* **the five places in the top bar**: above phone width no place runs under the controls right
+  of it, read-only and read-write;
 * **a visible focus ring**: every element Tab reaches shows an outline (or, for a field, its
   focus halo).
 
@@ -23,11 +22,11 @@ older Firefox lacks), never as an ordinary failure. Fails on any console error.
 And four rules that a more specific selector once overrode, so the intended look never showed:
 the running step's marker has its halo; the crashed and queued state filter chips draw a
 diamond and a ring; on a phone the Sessions cards sit on the page, not in a bordered box; and
-session names are 600 weight.
+run names are 600 weight.
 
 With ``GARUDA_CHECK_SNAPSHOTS=1`` it also screenshots every route and fixture state (the
 paused/replaced flows, the step in flight, approvals, chat, Flows, traces with every turn open,
-the phone menu, the keyboard help, the connection banners, the token page, an empty store) at
+the approvals sheet, the keyboard help, the connection banners, the token page, an empty store) at
 1440x900 and 390x844 in light and dark, animations off, into ``<shots>/snap/``. Under
 ``GARUDA_CHECK_CSS_AUDIT`` (``css_audit.py``) each of those is also compared pixel for pixel
 against a baseline stylesheet; that is how a CSS-only refactor proves it changed nothing.
@@ -45,7 +44,7 @@ TOKEN = os.environ.get("GARUDA_CHECK_TOKEN", "check-token")
 SHOTS = Path(os.environ.get("GARUDA_CHECK_SHOTS", tempfile.mkdtemp(prefix="garuda-check-")))
 
 SID = "#/sessions/00000000-0000-0000-0000-0000000000"
-ROUTES = ["#/", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions",
+ROUTES = ["#/", "#/start", "#/activity", "#/connections", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions", "#/activity?old=1&steps=1",
           SID + "03", SID + "05", SID + "08",
           SID + "04", SID + "b5", SID + "e2", SID + "e3", "#/inbox", "#/usage", "#/setup",
           "#/providers", "#/runtimes", "#/chat", "#/nope"]
@@ -72,7 +71,9 @@ MORE_TRACES = ["#/runs/a1-approved-gate", "#/runs/c3-context-pressure", "#/runs/
 LOADED = """() => {
   const view = document.querySelector('#view');
   return !!view && view.children.length > 0 && !view.querySelector('.loading')
-    && !document.querySelector('#view [aria-busy="true"]:not(.btn)');
+    && !document.querySelector('#view [aria-busy="true"]:not(.btn)')
+    // Activity draws its frame first and its rows when they arrive.
+    && (document.querySelector('#activity-count') || {}).textContent !== 'Loading';
 }"""
 
 #: What may scroll sideways inside its card on a phone: code, diffs, raw payloads, charts.
@@ -142,42 +143,49 @@ FOCUSED = """() => {
   const cs = getComputedStyle(el);
   const ring = cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 1;
   const halo = cs.boxShadow && cs.boxShadow !== 'none';
-  return { ok: ring || halo, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+  // A node of the flow picture is an SVG group: its ring is a drawn outline (.w-ring).
+  const line = el.querySelector(':scope > .w-ring'), drawn = line && getComputedStyle(line);
+  const ringed = drawn && drawn.stroke !== 'none' && parseFloat(drawn.strokeWidth) >= 2;
+  // An Activity row's link covers its row with ::after, and the ring is drawn around that.
+  const cover = getComputedStyle(el, '::after');
+  const covered = cover.content !== 'none' && cover.outlineStyle !== 'none' && parseFloat(cover.outlineWidth) >= 1;
+  return { ok: ring || halo || !!ringed || covered, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+           (el.dataset.id ? '[' + el.dataset.id + ']' : '') +
            (el.getAttribute('href') ? '[href=' + el.getAttribute('href') + ']' : '') };
 }"""
 
 
-#: The top bar with every tab in it: the last visible tab ends left of the version text and
-#: the buttons right of it, and the tabs fit their box. In read-write mode, where Chat shows,
-#: Chat once ran into the version text at 1280 px ("Chatv1.2.0").
+#: The top bar with the five places in it: the last one ends left of the controls right of it,
+#: nothing in the bar sticks out, and the places fit their box. (Eleven tabs once ran into the
+#: version text at 1280 px.)
 TOPBAR_FITS = """() => {
-  const links = Array.from(document.querySelectorAll('#nav .nav-link')).filter(a => a.offsetParent !== null);
-  const last = links[links.length - 1], nav = document.getElementById('nav');
-  const right = Array.from(document.querySelectorAll('.topbar-right > *')).filter(e => e.offsetParent !== null)
+  const links = Array.from(document.querySelectorAll('.place')).filter(a => a.offsetParent !== null);
+  const last = links[links.length - 1], nav = document.getElementById('places');
+  const right = Array.from(document.querySelectorAll('.bar-end > *')).filter(e => e.offsetParent !== null)
     .map(e => e.getBoundingClientRect().left);
   return { mode: document.getElementById('mode-badge').textContent, last: last ? last.textContent : null,
            lastRight: last ? Math.ceil(last.getBoundingClientRect().right) : null,
            rightLeft: right.length ? Math.floor(Math.min(...right)) : null,
            navFits: nav.scrollWidth <= nav.clientWidth + 1,
-           menu: document.getElementById('nav-menu').offsetParent !== null };
+           places: links.length, page: document.documentElement.scrollWidth, window: innerWidth };
 }"""
 
 
 def topbar_checks(browser, check) -> None:
-    """The full tab bar from 1221 px up, read-only and (with the empty store) read-write."""
+    """The five places in the bar above phone width, read-only and (with the empty store) read-write."""
     from browser_support import settle
 
     bases = [("read-only", BASE)] + [("read-write", EMPTY_BASE)] * bool(EMPTY_BASE)
     for name, base in bases:
-        for width in (1221, 1280, 1366):
+        for width in (761, 900, 961, 1241, 1366):
             context = browser.new_context(viewport={"width": width, "height": 800})
             page = context.new_page()
             page.goto(f"{base}#t={TOKEN}", wait_until="load")
             settle(page, LOADED)
             page.wait_for_function("() => document.getElementById('mode-badge').textContent !== '…'")
             found = page.evaluate(TOPBAR_FITS)
-            check(f"top bar, {name}, at {width}px: every tab in the bar, none under the version text",
-                  not found["menu"] and found["navFits"] and found["lastRight"] is not None
+            check(f"top bar, {name}, at {width}px: five places in the bar, none under the controls",
+                  found["places"] == 5 and found["page"] <= found["window"] and found["navFits"] and found["lastRight"] is not None
                   and found["rightLeft"] is not None and found["lastRight"] <= found["rightLeft"],
                   str(found))
             page.screenshot(path=str(SHOTS / f"design-topbar-{name}-{width}.png"),
@@ -194,24 +202,18 @@ def cascade_checks(browser, check) -> None:
         page = context.new_page()
         page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
         settle(page, LOADED)
-        page.goto(f"{BASE}#/sessions", wait_until="load")
-        settle(page, """() => !!(document.querySelector('.state-chip[data-label="crashed"]')
-                         && document.querySelector('.state-chip[data-label="queued"]')
-                         && document.querySelector('td.s-name > a'))""")
-        found = page.evaluate("""() => {
-          const marker = label => getComputedStyle(document.querySelector(`.state-chip[data-label="${label}"]`), '::before');
-          const wrap = getComputedStyle(document.querySelector('.sessions-wrap'));
-          return { crashed: marker('crashed').borderTopLeftRadius, queued: marker('queued').backgroundColor,
-                   name: getComputedStyle(document.querySelector('td.s-name > a')).fontWeight,
-                   wrapBg: wrap.backgroundColor, wrapBorder: wrap.borderTopWidth, wrapShadow: wrap.boxShadow };
-        }""")
-        check(f"{width}px: the crashed state chip's marker is a diamond", found["crashed"] == "1px", str(found))
-        check(f"{width}px: the queued state chip's marker is a ring", found["queued"] == "rgba(0, 0, 0, 0)", str(found))
-        check(f"{width}px: session names are 600 weight", found["name"] == "600", str(found))
-        if width == 390:
-            check("390px: the Sessions cards sit on the page, not in a bordered box",
-                  found["wrapBg"] == "rgba(0, 0, 0, 0)" and found["wrapBorder"] == "0px"
-                  and found["wrapShadow"] == "none", str(found))
+        found = {}
+        for state in ("crashed", "queued"):
+            page.goto(f"{BASE}#/overview", wait_until="load")
+            page.goto(f"{BASE}#/activity?status={state}", wait_until="load")
+            page.wait_for_selector(f'.act-row .state[data-state="{state}"]')
+            found[state] = page.evaluate("""s => {
+              const marker = getComputedStyle(document.querySelector(`.act-row .state[data-state="${s}"]`), '::before');
+              return { radius: marker.borderTopLeftRadius, fill: marker.backgroundColor,
+                       name: getComputedStyle(document.querySelector('.act-open')).fontWeight }; }""", state)
+        check(f"{width}px: the crashed state's marker is a diamond", found["crashed"]["radius"] == "1px", str(found))
+        check(f"{width}px: the queued state's marker is a ring", found["queued"]["fill"] == "rgba(0, 0, 0, 0)", str(found))
+        check(f"{width}px: run names are 600 weight", found["queued"]["name"] == "600", str(found))
         context.close()
     if LIVE_BASE:  # the step in flight: its marker's halo, read with the pulse cancelled
         context = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -234,12 +236,12 @@ def cascade_checks(browser, check) -> None:
 #: fits, or scrolls inside its own box. The 1440 px walk above never saw the 1280-1365 px band,
 #: where the Sessions table once pushed the page 55 px wider than the window.
 LAPTOP_FITS = """() => {
-  const tables = ['#sessions-table', '#runs-table'].map(s => document.querySelector(s)).filter(Boolean);
+  const tables = ['#activity-list', '#runs-table'].map(s => document.querySelector(s)).filter(Boolean);
   const held = el => { for (let p = el.parentElement; p; p = p.parentElement) {
     if (['auto', 'scroll'].includes(getComputedStyle(p).overflowX)) return p.getBoundingClientRect().right <= window.innerWidth + 1;
   } return false; };
   return { page: document.documentElement.scrollWidth, window: window.innerWidth,
-           rows: document.querySelectorAll('tr.session-row, #runs-table tbody tr').length,
+           rows: document.querySelectorAll('li.act-row, #runs-table tbody tr').length,
            tables: tables.map(t => ({ id: t.id, right: Math.round(t.getBoundingClientRect().right),
                                       fits: t.getBoundingClientRect().right <= window.innerWidth + 1 || held(t) })) };
 }"""
@@ -254,7 +256,7 @@ def laptop_checks(browser, check) -> None:
         page = context.new_page()
         page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
         settle(page, LOADED)
-        for route, rows in (("#/sessions", "tr.session-row"), ("#/runs", "#runs-table tbody tr")):
+        for route, rows in (("#/sessions", "li.act-row"), ("#/runs", "#runs-table tbody tr")):
             page.goto(f"{BASE}{route}", wait_until="load")
             settle(page, "(s) => document.querySelectorAll(s).length > 0", rows)
             found = page.evaluate(LAPTOP_FITS)
@@ -314,7 +316,7 @@ def snapshot_walk(browser, check) -> None:
                     page.locator("#flow-preview-button").click()
                     settle(page, "() => !!document.querySelector('#flow-command')", timeout=20_000)
                     shot(tag, route, "preview")
-            # The app's own states: keyboard help, the phone menu, banners, the token page.
+            # The app's own states: keyboard help, the approvals sheet, banners, the token page.
             page.goto(f"{BASE}#/runs", wait_until="load")
             settle(page, "() => !!document.querySelector('#runs-table')")
             page.locator("body").press("?")
@@ -322,8 +324,9 @@ def snapshot_walk(browser, check) -> None:
             shot("keys-help")
             page.keyboard.press("Escape")
             if width == 390:
-                page.click("#nav-menu")
-                shot("phone-menu")
+                page.click("#approvals-button")
+                settle(page, "() => !document.getElementById('sheet-note').textContent.startsWith('Loading')")
+                shot("approvals-sheet")
                 page.keyboard.press("Escape")
             for reason, refuse in (("down", lambda route: route.abort("connectionrefused")),
                                    ("busy", lambda route: route.fulfill(status=503, body=""))):
@@ -399,10 +402,11 @@ def main() -> int:
             if width == 390:
                 page.goto(f"{BASE}#/sessions", wait_until="load")
                 settle(page, LOADED)
-                page.click("#nav-menu")
+                page.click("#find-button")
+                settle(page, "() => document.querySelectorAll('#finder-hits [role=option]').length > 5")
                 found = page.evaluate(INSPECT)
-                check("the phone menu, open, adds no sideways scroll", found["width"] <= found["window"])
-                page.screenshot(path=str(SHOTS / "design-phone-menu.png"))
+                check("search, open on a phone, adds no sideways scroll", found["width"] <= found["window"])
+                page.screenshot(path=str(SHOTS / "design-phone-search.png"))
                 page.keyboard.press("Escape")
 
                 # --- the Sessions list on a phone: a page of 50 compact cards ----------------
@@ -410,29 +414,20 @@ def main() -> int:
                     page.emulate_media(color_scheme=scheme)
                     page.goto(f"{BASE}#/overview", wait_until="load")
                     page.goto(f"{BASE}#/sessions", wait_until="load")
-                    settle(page, "() => document.querySelectorAll('tr.session-row').length >= 50")
+                    settle(page, "() => document.querySelectorAll('li.act-row').length >= 50")
                     cards = page.evaluate("""() => {
-                      const rows = [...document.querySelectorAll('tr.session-row')];
-                      const table = document.querySelector('#sessions-table');
+                      const rows = [...document.querySelectorAll('li.act-row')];
+                      const table = document.querySelector('#activity-list');
                       return { count: rows.length, height: table ? table.getBoundingClientRect().height : 0,
                                tallest: Math.max(...rows.map(r => r.getBoundingClientRect().height)),
-                               sideways: rows.filter(r => r.scrollWidth > r.clientWidth + 1).length,
-                               details: rows.filter(r => r.querySelector('td.s-more details')).length,
-                               hidden: rows.filter(r => getComputedStyle(r.querySelector('td[data-th="Workspace"]')).display !== 'none').length };
+                               sideways: rows.filter(r => r.scrollWidth > r.clientWidth + 1).length };
                     }""")
-                    check(f"390px Sessions ({scheme}): 50 cards stay under 9,000 px, each compact",
+                    check(f"390px Activity ({scheme}): 50 cards stay under 9,000 px, each compact",
                           cards["count"] >= 50 and cards["height"] < 9000 and cards["tallest"] <= 200, str(cards))
-                    check(f"390px Sessions ({scheme}): no card scrolls sideways; the rest is behind details",
-                          cards["sideways"] == 0 and cards["details"] == cards["count"] and cards["hidden"] == 0, str(cards))
-                    page.screenshot(path=str(SHOTS / f"design-sessions-390-{scheme}.png"), full_page=True)
-                    page.screenshot(path=str(SHOTS / f"design-sessions-390-{scheme}-top.png"))
-                    page.click("tr.session-row td.s-more summary")
-                    opened = page.evaluate("""() => { const td = document.querySelector('tr.session-row td.s-more');
-                      const row = td.closest('tr'); return { text: td.innerText, wide: td.getBoundingClientRect().width,
-                      card: row.getBoundingClientRect().width, sideways: row.scrollWidth > row.clientWidth + 1 }; }""")
-                    check(f"390px Sessions ({scheme}): details opens across the card with the workspace and start",
-                          "Workspace" in opened["text"] and "Started" in opened["text"]
-                          and opened["wide"] > opened["card"] * 0.8 and not opened["sideways"], str(opened))
+                    check(f"390px Activity ({scheme}): no row scrolls sideways",
+                          cards["sideways"] == 0, str(cards))
+                    page.screenshot(path=str(SHOTS / f"design-activity-390-{scheme}.png"), full_page=True)
+                    page.screenshot(path=str(SHOTS / f"design-activity-390-{scheme}-top.png"))
                 page.emulate_media(color_scheme="light")
 
             # --- the paused flow: paused everywhere it is drawn, by attribute -----------------
@@ -444,12 +439,12 @@ def main() -> int:
               const stepPill = step && step.querySelector('.pipe-head > .pill');
               const marker = el => el ? getComputedStyle(el, '::before').backgroundImage : '';
               return { text: pill && pill.textContent, state: pill && pill.dataset.state,
-                       marker: marker(pill), reason: (document.querySelector('#session-pause') || {}).textContent,
+                       marker: marker(pill), reason: (document.querySelector('#run-headline') || {}).textContent,
                        pause: step && step.dataset.pause, stepCls: stepPill && stepPill.className,
                        stepMarker: marker(stepPill),
                        cause: (document.querySelector('#session-cause') || {dataset: {}}).dataset.state };
             }""")
-            check(f"paused flow at {width}px: the header says paused", head["text"] == "paused"
+            check(f"paused flow at {width}px: the header says paused", head["text"] == "Paused"
                   and head["state"] == "paused", str(head))
             check(f"paused flow at {width}px: with its reason", "deadline" in (head["reason"] or ""), str(head))
             check(f"paused flow at {width}px: the stopped step is marked paused by attribute",

@@ -34,6 +34,12 @@ def found(ref):
             return path, row
     fail("No such container: " + ref)
 
+def save(path, row):
+    # Whole or not at all: another client may read it at any moment.
+    part = path.with_suffix("." + secrets.token_hex(4) + ".part")
+    part.write_text(json.dumps(row))
+    part.replace(path)
+
 def hold(name):
     if (state / ("hold-" + name)).exists():
         (state / ("held-" + name)).touch()
@@ -65,11 +71,11 @@ elif args[:1] == ["create"]:
     if rest[0] == {missing!r}:
         fail("No such image")
     row["command"] = rest[1:]
-    (state / (row["id"] + ".json")).write_text(json.dumps(row))
+    save(state / (row["id"] + ".json"), row)
     print(row["id"])
 elif args[:1] == ["start"]:
     path, row = found(args[-1])
-    path.write_text(json.dumps({{**row, "started": True}}))
+    save(path, {{**row, "started": True}})
     if row["name"].endswith("-probe"):
         hold("start")
         raise SystemExit(0)

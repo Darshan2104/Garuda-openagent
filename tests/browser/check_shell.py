@@ -10,15 +10,14 @@ Against a read-write dashboard seeded by seed_shell_runs.py. Asserts:
   the view when the server answers; the nav badge poll sends nothing meanwhile;
 * the connection-limit 503 reads "too many open dashboard tabs" and its Retry-After holds
   the next probe off;
-* at 390 px a menu button names the page, carries the approvals count and opens every tab;
-  it works from the keyboard; no page scrolls sideways at 390 px in either theme, and every
-  page is screenshotted at 1440 and 390 px in both themes;
+* the five places are in the top bar at 1440 px and in a bar at the bottom at 390 px, with the
+  approvals count beside them on every page (check_navigation.py has the rest); no page scrolls
+  sideways at 390 px in either theme, and every page is screenshotted at both widths and themes;
 * filter controls have accessible names, the toast is a live region, only clickable rows
   look clickable, keyboard focus is visible;
 * Recover asks first and a double-click sends one POST; failures show the server's code and
   message; Providers Refresh sends one POST per click;
-* an unknown route links back to the Overview and the nav still works; `?` lists the real
-  number-key tabs.
+* an unknown route links back to Home and the nav still works; `?` lists the real number keys.
 
 Fails on any page error, and on console errors other than the failed requests this check
 causes on purpose.
@@ -78,7 +77,7 @@ with sync_playwright() as p:
     check("a bare URL asks for the link", text_contains(page, "#view", "needs its link"))
     page.evaluate("window.__sameDocument = true")
     page.evaluate(f"location.hash = '#t={TOKEN}'")  # pasted into the address bar of this tab
-    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
     check("a pasted #t= link is used without a reload",
           page.evaluate("window.__sameDocument === true") and page.evaluate("sessionStorage.getItem('garuda_token')") == TOKEN)
     check("the token left the address bar", "t=" not in page.evaluate("location.hash"), page.evaluate("location.hash"))
@@ -196,16 +195,16 @@ with sync_playwright() as p:
         settle(page, "() => document.getElementById('conn-banner').hidden", timeout=20000)
 
     # --- 2b. a polling page waits for the one probe and refreshes in place -------------------
-    # Sessions polls its list; while the dashboard is unreachable only the shell's probe goes
+    # Activity polls its list; while the dashboard is unreachable only the shell's probe goes
     # out, and on reconnect the list is polled again without re-mounting the page.
     page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("tr.session-row")
-    page.evaluate("document.getElementById('sessions-table').__mounted = true")
+    page.wait_for_selector("li.act-row")
+    page.evaluate("document.getElementById('activity-list').__mounted = true")
     requests.clear()
     page.route("**/api/**", lambda route: route.abort("connectionrefused"))
     expected_failures["on"] = True
     down_at = time.monotonic()
-    page.click("#sessions-refresh")
+    page.evaluate("STATE.activity.poller.now()")  # its next poll, now
     text_contains(page, "#conn-banner", "Retrying")
     page.wait_for_timeout(5000)  # an observation window: count what goes out while down
     sent = [u for t, u in requests if t >= down_at]
@@ -214,12 +213,12 @@ with sync_playwright() as p:
           len(others) <= 1, f"{len(others)} non-probe requests: {others}")
     page.unroute("**/api/**")
     expected_failures["on"] = False
-    with page.expect_request(lambda r: "/api/sessions?" in r.url, timeout=20000):
+    with page.expect_request(lambda r: "/api/activity?" in r.url, timeout=20000):
         page.click("#conn-retry")
     settle(page, "() => document.getElementById('conn-banner').hidden", timeout=20000)
     check("the list is polled again in place, not re-mounted",
-          page.evaluate("!!(document.getElementById('sessions-table') || {}).__mounted")
-          and page.locator("tr.session-row").count() > 0)
+          page.evaluate("!!(document.getElementById('activity-list') || {}).__mounted")
+          and page.locator("li.act-row").count() > 0)
 
     # --- 5. accessible names, live toast, clickable rows, focus ---------------------------------
     page.goto(f"{BASE}#/runs", wait_until="load")
@@ -237,7 +236,7 @@ with sync_playwright() as p:
     check("a plain table row does not",
           page.evaluate("getComputedStyle(document.querySelector('.provider-card tbody tr')).cursor") != "pointer")
     rings = []
-    for selector in ('.nav-link[data-nav="usage"]', "#providers-refresh", "#theme-toggle"):
+    for selector in ('.place[data-place="usage"]', "#providers-refresh", "#theme-toggle"):
         page.focus(selector)
         page.keyboard.press("Shift+Tab")
         page.keyboard.press("Tab")  # arrive by keyboard, so :focus-visible applies
@@ -305,21 +304,17 @@ with sync_playwright() as p:
     page.goto(f"{BASE}#/nowhere", wait_until="load")
     page.locator("body").press("?")
     tabs = page.evaluate("Array.from(document.querySelectorAll('#keys-tabs li')).map(li => li.innerText)")
-    visible = page.evaluate("Array.from(document.querySelectorAll('.nav-link')).filter(a => !a.hidden).length")
-    check("? lists one key per tab", len(tabs) == visible and tabs[0].startswith("1")
-          and "Overview" in tabs[0] and "Flows" in tabs[1]
-          and (visible < 10 or tabs[9].startswith("0")), str(tabs))
-    check("Chat, the eleventh tab, answers to c",
-          any(t.startswith("c") and "Chat" in t for t in tabs), str(tabs))
+    check("? lists one key per place", [t.replace("\n", " ").split()[:2] for t in tabs] ==
+          [["1", "Home"], ["2", "Start"], ["3", "Activity"], ["4", "Usage"], ["5", "Connections"]], str(tabs))
+    check("and Chat's own key", page.locator("#keys-chat").is_visible())
+    check("the help says what this dashboard may do", "can start work" in page.inner_text("#help-mode"))
     page.keyboard.press("Escape")
-    page.locator("body").press("3")
-    check("and the keys do what it says", settle(page, "() => location.hash.indexOf('#/starters') === 0"),
+    page.locator("body").press("4")
+    check("and the keys do what it says", settle(page, "() => location.hash === '#/usage'"),
           page.evaluate("location.hash"))
     # The hash changes before the page does: opening it moves the focus, so wait for that too,
     # or the keys below race it.
-    page.wait_for_selector('.nav-link[data-nav="starters"][aria-current="page"]')
-    check(f"'3' opens the tab the help lists third ({tabs[2] if len(tabs) > 2 else '?'})",
-          len(tabs) > 2 and "Starters" in tabs[2])
+    page.wait_for_selector('.place[data-place="usage"][aria-current="page"]')
     page.locator("body").press("c")
     check("'c' opens Chat", settle(page, "() => location.hash === '#/chat'"), page.evaluate("location.hash"))
     page.wait_for_selector('.nav-link[data-nav="chat"][aria-current="page"]')
@@ -333,7 +328,10 @@ with sync_playwright() as p:
         "document.activeElement === document.body || document.getElementById('keys-help').contains(document.activeElement)"))
     page.keyboard.press("Escape")
     check("and gives it back", page.evaluate("document.activeElement.id") == "keys-toggle")
-    page.focus('.nav-link[data-nav="runs"]')
+    page.focus('.place[data-place="activity"]')
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#activity-list")  # opening a page moves the focus into it
+    page.focus('#activity-switch [data-half="numbers"]')
     page.keyboard.press("Enter")
     page.wait_for_selector("#runs-table")
     check("a page change focuses the page", page.evaluate("document.activeElement.id") == "view")
@@ -358,42 +356,14 @@ with sync_playwright() as p:
             page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
             page.evaluate("t => localStorage.setItem('garuda_theme', t)", theme)
             page.reload(wait_until="load")
-            page.wait_for_selector(".nav-link.active", state="attached")
-            menu = page.locator("#nav-menu")
-            if width == 390:
-                page.goto(f"{BASE}#/runs", wait_until="load")
-                settle(page, "() => document.getElementById('nav-current').textContent === 'Runs'")
-                check(f"390 {theme}: the menu button names the page",
-                      menu.is_visible() and "Runs" in menu.inner_text(), menu.inner_text())
-                check(f"390 {theme}: the approvals count is on the menu button",
-                      text_contains(page, "#nav-menu-count", "1"), menu.inner_text())
-                check(f"390 {theme}: tabs are hidden until the menu opens",
-                      not page.locator('.nav-link[data-nav="sessions"]').is_visible())
-                menu.focus()
-                page.keyboard.press("Enter")
-                links = page.locator(".nav-link:not([hidden])")
-                inside = page.evaluate("""() => Array.from(document.querySelectorAll('.nav-link'))
-                    .filter(a => !a.hidden).every(a => { const r = a.getBoundingClientRect();
-                      return r.width > 0 && r.left >= 0 && r.right <= innerWidth; })""")
-                check(f"390 {theme}: the menu shows every tab on screen",
-                      menu.get_attribute("aria-expanded") == "true" and inside and links.count() >= 9)
-                check(f"390 {theme}: focus moves into the menu",
-                      page.evaluate("document.activeElement.classList.contains('nav-link')"))
-                page.screenshot(path=str(SHOTS / f"shell-menu-390-{theme}.png"))
-                page.keyboard.press("Escape")
-                check(f"390 {theme}: Escape closes it and returns focus",
-                      menu.get_attribute("aria-expanded") == "false"
-                      and page.evaluate("document.activeElement.id") == "nav-menu")
-                menu.click()
-                page.click('.nav-link[data-nav="sessions"]')
-                settle(page, "() => document.getElementById('nav-current').textContent === 'Sessions'")
-                check(f"390 {theme}: choosing a page closes the menu and names it",
-                      menu.get_attribute("aria-expanded") == "false" and "Sessions" in menu.inner_text())
-            else:
-                fits = page.evaluate("() => { const n = document.querySelector('.nav');"
-                                     " return n.scrollWidth <= n.clientWidth; }")
-                check(f"1440 {theme}: every tab is shown, no menu button",
-                      not menu.is_visible() and fits)
+            page.wait_for_selector(".place[aria-current]")
+            places = page.evaluate("""() => Array.from(document.querySelectorAll('.place')).map(a => {
+                const r = a.getBoundingClientRect(); return [a.innerText.trim(), r.left, r.top, r.right, r.bottom]; })""")
+            inside = all(left >= 0 and right <= width for _, left, _, right, _ in places)
+            low = all(top > 750 and bottom <= 844 and bottom - top >= 44 for _, _, top, _, bottom in places)
+            check(f"{width} {theme}: five places on screen" + (", in a bar at the bottom" if width == 390 else ""),
+                  [name for name, *_ in places] == ["Home", "Start", "Activity", "Usage", "Connections"]
+                  and inside and low == (width == 390), str(places))
             for route in PAGES:
                 page.goto(f"{BASE}{route}", wait_until="load")
                 settle(page, "() => !document.querySelector('#view .loading')", timeout=8000)
@@ -402,6 +372,10 @@ with sync_playwright() as p:
                 name = (route.strip("#/").replace("/", "-") or "overview")[:24]
                 if width == 390:
                     check(f"390 {theme} {route}: no sideways scroll", over <= 0, f"{over}px")
+                check(f"{width} {theme} {route}: the approvals count is on screen",
+                      # A page's own reads can come first over 1,300 sessions: wait for the count.
+                      settle(page, "() => document.querySelector('#nav-inbox-count').textContent === '1'", timeout=8000)
+                      and page.locator("#nav-inbox-count").is_visible())
                 page.screenshot(path=str(SHOTS / f"shell-{name}-{width}-{theme}.png"))
             context.close()
 

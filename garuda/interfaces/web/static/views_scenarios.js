@@ -512,10 +512,10 @@ function wireOperationApprovals(host, after) {
   });
 }
 
-/* The starter card. With `split` (the session page) it returns the result and next action
+/* The starter card. With `split` (the run page) it returns the result and next action
  * apart from the coverage, integrity, identities and receipts, which that page keeps under
- * "Details and evidence"; the session page already shows the state chips, so only the review
- * chip stays. Without it (the Trace page) it is one card, as before. */
+ * Details; the run page already shows the state chips, so only the review
+ * chip stays. Without it it is one card. */
 function starterResultHtml(row, split) {
   var state = row.state || {}, coverage = row.coverage || {}, action = row.next_action || {};
   var legacy = row.starter_metadata === "legacy";
@@ -544,7 +544,8 @@ function starterResultHtml(row, split) {
   // live block says what it is doing), unless an approval waits on the person.
   var realAction = action.id && action.id !== "inspect" &&
     !(split && ["queued", "working", "waiting"].indexOf(state.work) >= 0 && action.id !== "approval");
-  var again = typeof flowRunAgainHtml === "function" ? flowRunAgainHtml(row) : "";
+  // On a run's page it is among the actions under the result (runActionsHtml).
+  var again = !split && typeof flowRunAgainHtml === "function" ? flowRunAgainHtml(row) : "";
   var result = '<details><summary>Stored output · ' + esc((row.output || {}).scope || "unknown") + '</summary><p class="stat-sub">Stored summaries may be clipped. Missing or withheld output is not success evidence.</p><pre class="starter-data">' +
     esc((row.output || {}).text != null ? row.output.text :
       (row.output || {}).scope === "artifacts" ? "A flow's output is what its steps wrote: " +
@@ -588,6 +589,7 @@ function loadStarterResult(sessionId, offset) {
     if (!current()) return;
     if (page && STATE.sessionPage === page && page.row) {
       page.artifacts = (offset ? page.artifacts || [] : []).concat(row.artifacts || []);
+      page.starter = row;  // the page's own "Run again" needs which starter began it
       paintSessionPage(page);
     }
     if (row.starter_metadata === "legacy") {

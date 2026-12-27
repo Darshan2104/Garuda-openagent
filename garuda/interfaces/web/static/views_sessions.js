@@ -135,16 +135,15 @@ if (typeof document !== "undefined" && document.addEventListener) {
   });
 }
 
-/* The pause as one block: why, when (for a usage limit), how it ends, the command to copy. */
-function pauseBlockHtml(pause, stop, flowId, id) {
+/* What to do about a pause: how it ends, and the command to copy when that is by hand. */
+function pauseBlockHtml(pause, flowId, id) {
   var how = pauseResume(pause, flowId);
   if (!how) return "";
   return '<div class="pause-block" data-state="paused" data-resume="' + esc(how.resume) + '"' + (id ? ' id="' + esc(id) + '"' : "") + ">" +
-    '<p class="pause-text"><span class="pill paused" data-state="paused">paused</span> ' + esc(pauseText(pause, stop)) + "</p>" +
-    '<p class="pause-how">' + chip("resume", how.resume, "chip-pause") + " " + esc(how.text) +
-    (how.command ? ' · <code class="pause-command">' + esc(how.command) + "</code> " +
-      '<button type="button" class="btn btn-small copy-fix" data-copy="' + esc(how.command) + '">Copy</button>' : "") + "</p>" +
-    (how.action ? '<p class="stat-sub pause-action">recorded next step: ' + esc(how.action) + "</p>" : "") + "</div>";
+    '<p class="pause-how">' + esc(how.text[0].toUpperCase() + how.text.slice(1)) + ".</p>" +
+    (how.command ? '<p class="run-command"><code class="pause-command">' + esc(how.command) + "</code> " +
+      '<button type="button" class="btn btn-small copy-fix" data-copy="' + esc(how.command) + '">Copy</button></p>' : "") +
+    (how.action && how.action.indexOf(how.command) < 0 ? '<p class="stat-sub pause-action">recorded next step: ' + esc(how.action) + "</p>" : "") + "</div>";
 }
 
 function outcomeClass(value) {
@@ -273,47 +272,6 @@ function firstLine(text) {
   return String(text || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean)[0] || "";
 }
 
-/* --- the Sessions list (#/sessions?q=…&state=…) ------------------------------------------
- * A page of rows from the server, which searches and filters across every session; "Load
- * older" asks for the next page. The filter lives in the hash, so a reload or a shared link
- * keeps it and back/forward walks through filter changes. */
-
-var SESSIONS_PAGE = 50;
-var SESSIONS_POLL_MS = 15000;
-
-/* The filter from the route's query (router.js routeParams): q, and the state chip as `state`. */
-function parseSessionQuery() {
-  var params = routeParams();
-  return { q: params.q || "", label: params.state || "" };
-}
-
-function sessionRouteParams(filter) {
-  return { q: (filter && filter.q) || "", state: (filter && filter.label) || "" };
-}
-
-function sessionsHash(filter) {
-  var params = new URLSearchParams();
-  if (filter && filter.q) params.set("q", filter.q);
-  if (filter && filter.label) params.set("state", filter.label);
-  var query = params.toString();
-  return "#/sessions" + (query ? "?" + query : "");
-}
-
-function sessionsUrl(filter, offset, limit) {
-  var params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (filter.q.trim()) params.set("q", filter.q.trim());
-  if (filter.label) params.set("state", filter.label);
-  return "/api/sessions?" + params.toString();
-}
-
-function approvalsCellHtml(row) {
-  var pending = row.approvals_pending || 0;
-  var live = typeof row.approvals_live === "number" ? row.approvals_live : pending;
-  if (!pending) return "—";
-  return (live ? '<span class="pill running">' + esc(live) + " waiting</span>" : "") +
-    (pending > live ? '<div class="s-sub">' + esc(pending - live) + " expired</div>" : "");
-}
-
 /* A flow step's own session names the flow, step and attempt it ran for (`flow_step`, as
  * recorded at creation); the list and the Overview link it back to its flow. */
 function flowStepLinkHtml(link) {
@@ -321,262 +279,6 @@ function flowStepLinkHtml(link) {
   return '<div class="s-sub flow-step-link">step ' + esc(link.step || "unknown") +
     (link.attempt ? " (attempt " + esc(link.attempt) + ")" : "") + ' of flow <a href="#/sessions/' +
     encodeURIComponent(link.flow_session) + '"><code>' + esc(String(link.flow_session).slice(0, 8)) + "</code></a></div>";
-}
-
-function sessionRowHtml(row) {
-  var state = row.state || {};
-  var id = String(row.session_id || "");
-  var task = fmt.truncate(firstLine(row.typed_task || row.task), 64);
-  var where = row.workspace ? fmt.tail(row.workspace, 30) : "—";
-  var summary = spendSummaryText(row.spend);
-  var metered = meteredText(row);
-  // A flow whose dashboard died mid-step: the read model's fact, said as such.
-  var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
-  return (
-    '<tr class="session-row" data-session="' + esc(id) + '" data-label="' + esc(row.label) + '"' +
-    (row.pause ? ' data-pause="' + esc(row.pause.kind) + '"' : "") + ">" +
-    '<td class="s-name" data-th="Session"><a href="#/sessions/' + encodeURIComponent(id) + '">' +
-    esc(row.name || id.slice(0, 8)) + "</a>" +
-    (row.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
-    (row.origin === "consult" ? ' <span class="pill unknown">consult</span>' : "") +
-    ' <a class="session-trace stat-sub" href="#/runs/' + encodeURIComponent(id) + '" title="Trace and metrics on Runs">trace</a>' +
-    // Two runs of one task have the same name; the id and the task's first words tell them apart.
-    '<div class="s-sub"><code>' + esc(id.slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + "</div>" +
-    flowStepLinkHtml(row.flow_step) + "</td>" +
-    '<td data-th="State"><span class="pill ' + (died ? died.cls : row.pause ? "paused" : (row.crashed ? "failed" : (state.work === "working" ? "running" : "unknown"))) +
-    '" data-state="' + esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + '">' +
-    esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
-    pauseLineHtml(row.pause, id) + (typeof resumeLinkHtml === "function" ? resumeLinkHtml(row) : "") + "</td>" +
-    '<td class="s-clip" data-th="Runtime · role · model" title="' + esc(identityText(row)) + '">' + esc(identityText(row)) + "</td>" +
-    '<td class="s-facts" data-th="Outcome / verification">' + chip("outcome", state.outcome || "—", row.pause ? "chip-pause" : outcomeClass(state.outcome)) + " " +
-    verificationChip(row.verification) + selfCheckChip(row.self_check) + "</td>" +
-    '<td class="s-clip" data-th="Workspace" title="' + esc((row.workspace || "") + (row.branch ? " @ " + row.branch : "")) + '">' +
-    esc(where) + (row.branch ? '<div class="s-sub">@ ' + esc(row.branch) + "</div>" : "") + "</td>" +
-    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(metered.usage) + " / " + esc(metered.cost) + "</span>" +
-    (summary ? '<div class="s-sub s-spend" title="' + esc(summary) + '">' + esc(summary) + "</div>" : "") + "</td>" +
-    '<td class="num s-approvals" data-th="Approvals"' + (row.approvals_pending ? " data-waiting" : "") + ">" +
-      approvalsCellHtml(row) + "</td>" +
-    '<td class="s-when" data-th="Updated">' + relativeTimeHtml(row.updated_at) + "</td>" +
-    '<td class="s-when" data-th="Started">' + relativeTimeHtml(row.created_at) + "</td>" +
-    sessionRowMoreHtml(row, where, summary) +
-    "</tr>"
-  );
-}
-
-/* The phone card's "details": what the desktop table shows as columns (workspace, started,
- * usage / cost and the spend line), one tap away. Hidden at desktop width (app.css), where
- * those columns are shown; usage / cost is left out when neither is known. */
-function sessionRowMoreHtml(row, where, summary) {
-  var metered = meteredText(row);
-  var usage = metered.usage === "unknown" && metered.cost === "unknown" ? "" : metered.usage + " / " + metered.cost;
-  return '<td class="s-more"><details class="s-details" data-key="s-more:' + esc(row.session_id) + '">' +
-    "<summary>details</summary><dl>" +
-    "<dt>Workspace</dt><dd>" + esc(where) + (row.branch ? " @ " + esc(row.branch) : "") + "</dd>" +
-    "<dt>Started</dt><dd>" + relativeTimeHtml(row.created_at) + "</dd>" +
-    (usage ? '<dt>Usage / cost</dt><dd class="mono">' + esc(usage) + "</dd>" : "") +
-    (summary ? "<dt>Spend</dt><dd>" + esc(summary) + "</dd>" : "") + "</dl></details></td>";
-}
-
-function sessionsView() {
-  stopSessionPages();
-  reconnectInPlace();
-  // The hash is the filter: plain #/sessions is unfiltered, so Back to it shows everything.
-  // A session page's "All sessions" link returns to the last filter (STATE.filters.sessions).
-  var filter = parseSessionQuery();
-  STATE.filters.sessions = filter;
-  var list = STATE.sessionList = { filter: filter, rows: [], counts: {}, total: null, matched: null,
-                                   nextOffset: null, seq: 0, inflight: 0, loadingOlder: false,
-                                   painted: false, error: null };
-  render(
-    '<div class="page-head"><h1>Sessions</h1><span class="meta" id="sessions-count">loading…</span>' +
-    '<button type="button" class="btn" id="sessions-refresh">Refresh</button></div>' +
-    '<p class="page-lede" id="sessions-lede">State, queue, approvals and control for each session. ' +
-    'Traces and metrics of what each agent did are on <a href="#/runs">Runs</a>.</p>' +
-    '<div class="filters"><input type="search" id="sessions-search" data-route-param aria-label="Search sessions" placeholder="Search name, id, task, model, workspace…  ( / )" value="' + esc(filter.q) + '">' +
-    '<div class="state-chips" id="sessions-states"></div></div>' +
-    '<div class="notice err" id="sessions-error" hidden></div><div id="sessions-unreadable"></div>' +
-    '<div class="table-wrap sessions-wrap"><table class="table sessions-table" id="sessions-table"><thead><tr>' +
-    "<th>Session</th><th>State</th><th>Runtime · role · model</th><th>Outcome / verification</th>" +
-    "<th>Workspace</th><th>Usage / cost</th><th class=\"num\">Approvals</th><th>Updated</th><th>Started</th>" +
-    '</tr></thead><tbody id="sessions-tbody"></tbody></table>' +
-    '<div class="filter-empty" id="sessions-none" hidden></div>' +
-    '<div class="sessions-more"><button type="button" class="btn" id="sessions-more" hidden>Load older</button></div></div>'
-  );
-  el("sessions-refresh").addEventListener("click", function () { reloadSessionList(list); });
-  var typing = null;
-  el("sessions-search").addEventListener("input", function (event) {
-    clearTimeout(typing);
-    var value = event.target.value;
-    typing = setTimeout(function () {
-      if (STATE.sessionList !== list) return;
-      filter.q = value;
-      // Typing replaces the history entry (no hashchange, so the field keeps focus).
-      setRouteParams(sessionRouteParams(filter));
-      reloadSessionList(list);
-    }, 250);
-  });
-  el("sessions-states").addEventListener("click", function (event) {
-    var button = event.target.closest(".state-chip");
-    if (!button) return;
-    var next = { q: el("sessions-search").value, label: button.getAttribute("data-label") };
-    // A state chip is a new history entry, so Back returns to the previous filter; the list
-    // reloads in place (Back and Forward re-mount it from the URL).
-    filter.q = next.q;
-    filter.label = next.label;
-    setRouteParams(sessionRouteParams(filter), { push: true });
-    reloadSessionList(list);
-  });
-  el("sessions-more").addEventListener("click", function () { loadOlderSessions(list); });
-  list.poller = new Poller(function () { return refreshSessionList(list); }, SESSIONS_POLL_MS).start();
-  return Promise.resolve();
-}
-
-/* One request at a time per list. `seq` names the newest; a newer request (another filter,
- * "Load older") supersedes one in flight, whose answer is then dropped. */
-function sessionListRequest(list, url, older) {
-  var seq = ++list.seq;
-  list.inflight = seq;
-  list.loadingOlder = older;
-  paintSessionMore(list);
-  function settled() {
-    if (list.inflight === seq) { list.inflight = 0; list.loadingOlder = false; }
-    return STATE.sessionList === list && seq === list.seq;
-  }
-  return api(url).then(function (payload) {
-    if (!settled()) return null;
-    return payload;
-  }, function (err) {
-    if (isSuperseded(err)) { settled(); return null; }
-    if (settled()) sessionListFailed(list, err);
-    return null;
-  });
-}
-
-/* The loaded window again from the top: new sessions appear, changed rows are replaced and
- * the rows loaded through "Load older" stay. */
-function refreshSessionList(list) {
-  // While unreachable the app's one probe asks (core.js); onReconnect polls again.
-  if (STATE.sessionList !== list || list.inflight || CONNECTION.down) return;
-  var limit = Math.min(500, Math.max(SESSIONS_PAGE, list.rows.length));
-  return sessionListRequest(list, sessionsUrl(list.filter, 0, limit), false).then(function (payload) {
-    if (!payload) return;
-    var fresh = payload.sessions || [];
-    var seen = {};
-    fresh.forEach(function (r) { seen[r.session_id] = true; });
-    var older = list.rows.slice(fresh.length).filter(function (r) { return !seen[r.session_id]; });
-    list.rows = fresh.concat(older);
-    list.nextOffset = older.length ? list.nextOffset : payload.next_offset;
-    acceptSessionPage(list, payload);
-  });
-}
-
-function reloadSessionList(list) {
-  if (STATE.sessionList !== list) return;
-  list.rows = [];
-  list.inflight = 0;  // supersede whatever is in flight: its answer is for the old filter
-  return refreshSessionList(list);
-}
-
-function loadOlderSessions(list) {
-  if (STATE.sessionList !== list || list.loadingOlder || list.nextOffset === null) return;
-  var offset = list.nextOffset;
-  return sessionListRequest(list, sessionsUrl(list.filter, offset, SESSIONS_PAGE), true).then(function (payload) {
-    if (!payload) return;
-    var seen = {};
-    list.rows.forEach(function (r) { seen[r.session_id] = true; });
-    list.rows = list.rows.concat((payload.sessions || []).filter(function (r) { return !seen[r.session_id]; }));
-    list.nextOffset = payload.next_offset;
-    acceptSessionPage(list, payload);
-  });
-}
-
-function acceptSessionPage(list, payload) {
-  list.total = payload.total;
-  list.matched = payload.matched;
-  list.counts = payload.counts || {};
-  list.error = null;
-  // Sessions whose record could not be read are left out and counted (the server says which).
-  paintHost("sessions-unreadable", unreadableNote(payload));
-  list.painted = true;
-  paintSessionList(list);
-}
-
-function sessionListFailed(list, err) {
-  if (err.status === 401) { stopSessionPages(); render(tokenRequiredPanel()); return; }
-  list.error = err;
-  var box = el("sessions-error");
-  if (!box) return;
-  box.hidden = false;
-  box.innerHTML = '<div class="notice-title">' + (list.painted ? "Could not refresh sessions" : "Could not load sessions") +
-    '</div><div class="notice-body">' + esc(err.message) + (err.code ? " (" + esc(err.code) + ")" : "") +
-    (list.painted ? " — showing what was loaded; it retries on its own." : "") + "</div>";
-  paintSessionMore(list);
-}
-
-/* Rows keyed by session id: a row is replaced only when its HTML changed, and moved only
- * when the order did, so a poll never rebuilds the table under the pointer. */
-function paintSessionList(list) {
-  var tbody = el("sessions-tbody");
-  if (!tbody) return;
-  var existing = {};
-  Array.prototype.forEach.call(tbody.children, function (tr) { existing[tr.getAttribute("data-session")] = tr; });
-  var previous = null;
-  list.rows.forEach(function (row) {
-    var html = sessionRowHtml(row);
-    var node = existing[row.session_id];
-    if (!node || node.__html !== html) {
-      var holder = document.createElement("tbody");
-      holder.innerHTML = html;
-      var fresh = holder.firstElementChild;
-      fresh.__html = html;
-      if (node) tbody.replaceChild(fresh, node);
-      node = fresh;
-    }
-    delete existing[row.session_id];
-    var slot = previous ? previous.nextElementSibling : tbody.firstElementChild;
-    if (slot !== node) tbody.insertBefore(node, slot);
-    previous = node;
-  });
-  Object.keys(existing).forEach(function (key) { existing[key].remove(); });
-
-  var filter = list.filter;
-  var all = Object.keys(list.counts).reduce(function (sum, k) { return sum + list.counts[k]; }, 0);
-  var labels = Object.keys(list.counts).sort();
-  if (filter.label && labels.indexOf(filter.label) < 0) labels.push(filter.label);
-  var states = el("sessions-states");
-  var chipsHtml = '<button type="button" class="state-chip' + (filter.label ? "" : " active") + '" data-label="">all ' + esc(all) + "</button>" +
-    labels.map(function (label) {
-      return '<button type="button" class="state-chip' + (label === filter.label ? " active" : "") + '" data-label="' + esc(label) + '">' +
-        esc(label) + " " + esc(list.counts[label] || 0) + "</button>";
-    }).join("");
-  if (states && states.__html !== chipsHtml) { states.innerHTML = chipsHtml; states.__html = chipsHtml; }
-
-  var filtered = !!(filter.q.trim() || filter.label);
-  var shown = list.rows.length;
-  var count = el("sessions-count");
-  if (count) {
-    count.textContent = (shown === list.matched ? String(shown) : shown + " of " + list.matched) +
-      (filtered ? " matching · " + list.total + " in total" : (shown === list.matched ? "" : " sessions"));
-  }
-  var none = el("sessions-none");
-  if (none) {
-    none.hidden = shown !== 0;
-    none.innerHTML = list.total === 0
-      ? "<p><strong>No sessions yet.</strong></p><p>Start one with <code>garuda run --bg -t &quot;your task&quot;</code>.</p>"
-      : "No session matches this filter.";
-  }
-  var box = el("sessions-error");
-  if (box && !list.error) box.hidden = true;
-  paintSessionMore(list);
-}
-
-function paintSessionMore(list) {
-  var more = el("sessions-more");
-  if (!more) return;
-  var remaining = list.matched === null ? 0 : list.matched - list.rows.length;
-  more.hidden = list.nextOffset === null || list.nextOffset === undefined;
-  more.disabled = !!list.loadingOlder;
-  more.textContent = list.loadingOlder ? "Loading…" : "Load older (" + remaining + " more)";
 }
 
 /* --- one session (#/sessions/<id>) ---------------------------------------------------------
@@ -587,7 +289,6 @@ function paintSessionMore(list) {
 var SESSION_ROW_MS = 10000;
 var SESSION_TAIL_MS = 2000;
 var SESSION_RETRY_MAX_MS = 30000;
-var TASK_PREVIEW_LINES = 3;
 
 function artifactText(ref) {
   return ref.type + " from " + ref.producer_step + " (" + String(ref.digest || "").slice(0, 8) + ")";
@@ -627,7 +328,7 @@ function flowOutputHtml(row, artifacts) {
       return text === null ? "" : '<div class="session-final" data-artifact="' + esc(ref.type) + '"><div class="stat-label">' + esc(ref.type) +
         ' <span class="stat-sub">written by step ' + esc(steps[i].id) + "</span></div>" + '<pre class="final-text" tabindex="0">' + esc(text) + "</pre></div>";
     }).join("");
-    return shown ? '<div id="session-final">' + shown + "</div>" : "";
+    return shown;
   }
   return "";
 }
@@ -1241,7 +942,7 @@ function flowStopTold(row) {
 }
 
 /* The block for a flow's step in flight, or paused: the session page's "Step in flight" card
- * and the flow trace page's In progress card draw it through this one function. */
+ * and a flow's Every attempt view draw it through this one function. */
 function flowLiveHtml(row) {
   var flow = row && row.flow;
   var live = flow && flow.in_flight;
@@ -1473,7 +1174,7 @@ function quietSessionHtml(row, streamable) {
   if (!row.spend) parts.push("no spend snapshot (spend gates are recorded for native run trees)");
   if (!streamable) {
     parts.push(row.kind === "flow" ? "no event log of its own: each step's session has one"
-      : (row.event_log && row.event_log.external ? "no native event log: the harness's own trail is on the Trace page"
+      : (row.event_log && row.event_log.external ? "no native event log: the Timeline has what the harness reported"
                                                  : "no event log recorded"));
   }
   return parts.length ? '<p class="stat-sub" id="session-quiet">' + esc(parts.join(" · ")) + "</p>" : "";
@@ -1648,174 +1349,9 @@ function recordedFailureSentence(row) {
       ? "; the flow resumes when the harness is available."
       : "; it does not resume the flow from this state (garuda recovery status says why).");
   } else if (row.kind === "flow") next = "Next: open the failed step's session below to see what it did.";
-  else if (row.event_log && (row.event_log.native || row.event_log.external)) next = "Next: open the Trace to see the turn where it went wrong, then start it again.";
+  else if (row.event_log && (row.event_log.native || row.event_log.external)) next = "Next: look in its timeline for where it went wrong, then start it again.";
   else next = "Next: start the task again; this session recorded no event log to inspect.";
   return { cause: cause, next: next };
-}
-
-function sessionHeadHtml(page) {
-  var row = page.row, state = row.state || {};
-  var stop = page.stop;
-  var stopHtml = "";
-  if (row.background && canAnswer() && (isActive(state) || stop.phase === "sending")) {
-    if (stop.phase === "confirm") {
-      stopHtml = '<span class="stop-confirm" id="session-stop-box">Stop this session? ' +
-        '<button type="button" class="btn btn-danger" id="session-stop-confirm">Stop session</button> ' +
-        '<button type="button" class="btn" id="session-stop-cancel">Cancel</button></span>';
-    } else {
-      stopHtml = '<button type="button" class="btn" id="session-stop"' + (stop.phase === "sending" ? " disabled" : "") + ">" +
-        (stop.phase === "sending" ? "Stopping…" : "Stop") + "</button>";
-    }
-  }
-  if (stop.message) {
-    stopHtml += ' <span class="stat-sub' + (stop.phase === "error" ? " err-text" : "") + '" id="session-stop-result">' + esc(stop.message) + "</span>";
-  }
-  var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
-  var labelCls = died ? died.cls : row.pause ? "paused" : (row.crashed || sessionFailed(row) ? "failed" : (isActive(state) ? "running" : (state.outcome === "completed" ? "success" : "unknown")));
-  // An approval waiting on you (one only this dashboard's broker holds counts too) makes a
-  // working session "waiting", as the Overview says it.
-  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row);
-  return '<h1>' + esc(row.name || String(row.session_id).slice(0, 8)) + "</h1>" +
-    '<span class="pill ' + labelCls + '" id="session-label" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
-    (row.pause ? '<span class="stat-sub" id="session-pause">' + esc(pauseText(row.pause, row.flow && row.flow.stop)) + "</span>" : "") +
-    (row.kind === "flow" ? '<span class="pill unknown">flow</span>' : "") +
-    '<a class="btn" href="#/runs/' + encodeURIComponent(row.session_id) + '">Trace</a>' +
-    '<a class="btn" href="' + esc(sessionsHash(STATE.filters.sessions)) + '">All sessions</a>' +
-    // Stop comes last: its confirmation changes width, and nothing after it may move under
-    // the pointer (a second click once landed on the link that slid into its place).
-    (stopHtml ? '<span class="session-stop-area">' + stopHtml + "</span>" : "") +
-    (page.syncError ? '<span class="stat-sub err-text" id="session-sync">could not refresh: ' + esc(page.syncError) + "</span>"
-                    : (isLive(row) ? '<span class="stat-sub" id="session-sync">live</span>' : ""));
-}
-
-function sessionOverviewHtml(row) {
-  var state = row.state || {};
-  // A starter compiles a brief around what the user typed: their words lead, and the exact
-  // text the agents get stays one click away.
-  var sent = row.task ? String(row.task) : "";
-  var task = row.typed_task ? String(row.typed_task) : sent;
-  var lines = task.split("\n");
-  var preview = lines.slice(0, TASK_PREVIEW_LINES).join("\n");
-  if (preview.length > 400) preview = preview.slice(0, 399) + "…";
-  var longer = preview !== task;
-  var times = "Started " + relativeTimeHtml(row.created_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.created_at)) + ")</span>";
-  if (isLive(row)) {
-    times += (state.work === "queued" ? " · in the queue" : " · running") + (row.created_at ? " for " + esc(fmt.duration(Math.max(0, Date.now() - new Date(row.created_at).getTime()))) : "");
-  } else if (row.ended_at) {
-    times += " · Ended " + relativeTimeHtml(row.ended_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.ended_at)) + ")</span>" +
-      " · took " + esc(fmt.duration(row.duration_ms));
-  } else {
-    times += " · end not recorded · duration unknown";
-  }
-  return '<section class="card session-overview" id="session-overview">' +
-    (task ? '<div class="session-task" id="session-task"><div class="stat-label">Task</div><p class="task-preview">' + esc(preview) + "</p>" +
-      (longer ? '<details data-key="task"><summary>Show the full task</summary><pre class="task-full">' + esc(task) + "</pre></details>" : "") +
-      (sent && sent !== task ? '<details data-key="task-sent"><summary>Show the exact text the agents get</summary><pre class="task-full">' + esc(sent) + "</pre></details>" : "") + "</div>"
-          : '<p class="stat-sub" id="session-task">Task not recorded.</p>') +
-    '<p class="session-line" id="session-identity">' + esc(identityText(row)) + (row.agent ? ' · agent ' + esc(row.agent) : "") + "</p>" +
-    flowStepLinkHtml(row.flow_step) +
-    '<p class="session-line stat-sub" id="session-where" title="' + esc(row.workspace || "") + '">' + esc(row.workspace || "workspace not recorded") +
-      (row.branch ? " @ " + esc(row.branch) : "") + (row.isolation && row.isolation !== "shared" ? " (" + esc(row.isolation) + ")" : "") +
-      (row.queue ? " · queue: " + esc(queueText(row.queue)) : "") + "</p>" +
-    '<p class="session-line stat-sub" id="session-times">' + times + "</p></section>";
-}
-
-function sessionApprovalsHtml(row) {
-  var approvals = row.approvals || [];
-  if (!approvals.length) return "";
-  var live = approvals.filter(function (a) { return !a.expired; }).length;
-  return '<section class="notice approval" id="session-approvals-panel"><div class="notice-title">Waiting for you · ' + esc(live) + " approval" + (live === 1 ? "" : "s") +
-    (approvals.length > live ? ' <span class="stat-sub">(' + esc(approvals.length - live) + " expired)</span>" : "") + "</div>" +
-    '<ul id="session-approvals">' + approvals.map(function (a) {
-      return "<li><code>" + esc(a.action) + '</code> <span class="stat-sub">' + esc(a.family) + " · ceiling " + esc(a.ceiling) +
-        (a.expired ? " · expired — it will be denied" : "") + "</span></li>";
-    }).join("") + '</ul><a class="btn btn-primary" href="#/inbox">Answer in Approvals</a></section>';
-}
-
-function sessionResultHtml(row, artifacts) {
-  var state = row.state || {};
-  var body = "";
-  if (row.final_message) {
-    body += '<div class="session-final" id="session-final"><div class="stat-label">Final message <span class="stat-sub">(stored summary; may be clipped)</span></div>' +
-      '<pre class="final-text">' + esc(row.final_message) + "</pre></div>";
-  } else if (row.output_withheld) {
-    body += '<p class="stat-sub" id="session-final">The output was withheld; it is not shown here.</p>';
-  } else if (typeof dashboardCrash === "function" && dashboardCrash(row)) {
-    body += '<p class="stat-sub" id="session-final">The dashboard that ran it stopped mid-step; no result was recorded.</p>';
-  } else if (isLive(row)) {
-    body += '<p class="stat-sub" id="session-final">' + (state.work === "queued" ? "Waiting in the queue" : "Still running") +
-      ": the result appears here when it finishes.</p>";
-  } else if (!row.crashed) {
-    // An orchestrate step's answer is in its own card (views_orchestrate.js), not in the session.
-    var answer = typeof orchAnswerText === "function" ? orchAnswerText(row.flow) : "";
-    var output = answer || row.kind !== "flow" || state.outcome !== "completed" ? "" : flowOutputHtml(row, artifacts);
-    body += output || '<p class="stat-sub" id="session-final">' + esc(answer || (row.kind !== "flow"
-      ? "No final message was stored for this session." : state.outcome === "completed"
-        ? "This flow stored no final text; its steps below list what each one wrote."
-        : "The flow did not finish, so it has no result.")) + "</p>";
-  }
-  var files = row.files_changed;
-  if (files && files.files && files.files.length) {
-    body += '<div id="session-files"><div class="stat-label">Files the agent recorded writing (' + esc(files.total) + ")</div>" +
-      '<ul class="file-list">' + files.files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>" +
-      (files.total > files.files.length ? '<p class="stat-sub">and ' + esc(files.total - files.files.length) + " more</p>" : "") +
-      '<p class="stat-sub">From its working state; the Trace page has the workspace diff.</p></div>';
-  }
-  var from = row.result_from;
-  if (from && from.session_id && (row.final_message || (files && files.files && files.files.length))) {
-    // A role run's parent stores no result of its own: this is its step session's.
-    body += '<p class="stat-sub" id="session-result-from">From its step session: <a href="#/sessions/' +
-      encodeURIComponent(from.session_id) + '">step ' + esc(from.step || "?") + " (attempt " + esc(from.attempt) + ")</a>.</p>";
-  }
-  var crashed = typeof dashboardCrash === "function" && dashboardCrash(row);
-  if (row.dashboard_operation && (row.resume_check || crashed) && row.kind === "flow" &&
-      !(row.resume_check && row.resume_check.code === "flow.resume_completed")) {
-    var ownedStop = row.flow && row.flow.stop;
-    // A flow whose dashboard died says so in its Resume block (dashboardCrashHtml), not as a crash.
-    var ownedCause = row.pause ? "Paused: " + pauseText(row.pause, ownedStop) + "."
-      : (typeof dashboardCrash === "function" && dashboardCrash(row) ? null : sessionFailed(row) ? failureSentence(row).cause : null);
-    var afterResume = (row.flow || {}).state === "quarantined" && row.dashboard_operation.resume_operation_id;
-    body += '<div class="session-cause" id="session-cause"' + (row.pause ? ' data-state="paused"' : "") + ">" +
-      (ownedCause ? '<p class="' + (row.pause ? "pause-text" : "err-text") + '">' + esc(ownedCause) + "</p>" : "") +
-      (afterResume ? '<p class="err-text" id="session-quarantine">A resume of this flow could not prove its owned workers ' +
-        "closed before its first step, so the flow is quarantined rather than refused: it is never resumed again. " +
-        "Inspect the workspace (git status) and start a new run.</p>" : "") +
-      (ownedStop && ownedStop.message ? '<p class="stat-sub">recorded stop: ' + esc(humanStamps(ownedStop.message)) + "</p>" : "") +
-      resumeBlockHtml(row) + "</div>";
-  } else if (row.pause) {
-    var stopped = row.flow && row.flow.stop;
-    body += '<div class="session-cause" id="session-cause" data-state="paused">' +
-      pauseBlockHtml(row.pause, stopped, row.session_id, "session-pause-block") +
-      (stopped && stopped.message ? '<p class="stat-sub">recorded stop: ' + esc(humanStamps(stopped.message)) + "</p>" : "") + "</div>";
-  } else if (sessionFailed(row)) {
-    var why = failureSentence(row);
-    body += '<div class="session-cause" id="session-cause"><p class="err-text">' + esc(why.cause) + "</p>" +
-      '<p class="stat-sub pause-block" id="session-next">' + esc(why.next) + (why.command
-        ? ' <button type="button" class="btn btn-small copy-fix" data-copy="' + esc(why.command) + '">Copy command</button>' : "") + "</p></div>";
-  }
-  return '<section class="card" id="session-result"><h2>Result</h2>' +
-    // Outcome and verification are two facts: two chips, never one.
-    '<div class="chips" id="session-facts">' + chip("outcome", state.outcome || "—", row.pause ? "chip-pause" : outcomeClass(state.outcome)) +
-    verificationChip(row.verification) + selfCheckChip(row.self_check) +
-    (row.flow && row.flow.review ? chip("review", reviewLabel(row.flow.review), "chip-off") : "") + "</div>" + body + "</section>";
-}
-
-function sessionUsageHtml(row, streamable) {
-  var usage = meteredText(row);
-  return '<section class="card" id="session-usage"><h2>Usage</h2><div class="chips">' +
-    chip("usage", usage.usage) + chip("cost", usage.cost) + "</div>" + reportedUsageHtml(row) +
-    (row.spend ? '<div id="session-spend"><h3>Spend gate</h3><p class="stat-sub">' + esc(spendSummaryText(row.spend)) + '</p><div class="chips">' + spendHtml(row.spend) + "</div></div>" : "") +
-    quietSessionHtml(row, streamable) + "</section>";
-}
-
-function sessionEvidenceHtml(row) {
-  var state = row.state || {};
-  return '<div class="evidence-block"><h2>State</h2><div class="chips" id="session-state-facts">' +
-    chip("process", state.process) + chip("work", state.work) + chip("outcome", state.outcome || "—", outcomeClass(state.outcome)) +
-    chip("queue", queueText(row.queue)) + "</div>" +
-    '<p class="stat-sub">Session <code>' + esc(row.session_id) + "</code></p></div>" +
-    ownershipHtml(row.ownership) + artifactProjectionHtml(row.artifacts) +
-    (sessionFailed(row) && !row.pause ? "" : failureEvidenceHtml(row.failure_evidence));
 }
 
 /* Replace a host's HTML only when it changed, keeping what the user opened inside it open. */
@@ -1842,102 +1378,6 @@ function paintHost(id, html, options) {
   });
 }
 
-function paintSessionPage(page) {
-  var row = page.row;
-  paintHost("session-head", sessionHeadHtml(page));
-  setPageTitle(row.name || String(row.session_id).slice(0, 8));
-  paintHost("session-overview-host", sessionOverviewHtml(row));
-  paintHost("session-approvals-host", sessionApprovalsHtml(row));
-  var artifacts = row.output_withheld ? null : page.artifacts;
-  paintHost("session-result-host", sessionResultHtml(row, artifacts));
-  // Failure evidence leads only when something failed; otherwise it is under the details.
-  // A pause is not a failure to investigate: it leads with the pause block, its evidence
-  // stays under the collapsed details.
-  paintHost("session-failure-host", sessionFailed(row) && !row.pause && row.failure_evidence
-    ? '<div class="card">' + failureEvidenceHtml(row.failure_evidence) + "</div>" : "");
-  paintHost("session-live-step-host", sessionLiveStepHtml(row), { keepSelection: true });
-  if (typeof paintOrchestrate === "function") paintOrchestrate(row);
-  paintHost("session-flow-host", flowHtml(row.flow, row.flow_progress, { pause: row.pause, id: row.session_id, result: "session-cause",
-    artifacts: artifacts, ended: flowStopTold(row),
-    resumed: !!(row.dashboard_operation && row.dashboard_operation.resume_operation_id) }));
-  // What each attempt's receipt measured, and the flow total: the trace page's own table.
-  paintHost("session-measure-host", row.flow && typeof flowMeasuredHtml === "function"
-    ? flowMeasuredHtml(row.flow) : "");
-  paintHost("session-usage-host", sessionUsageHtml(row, page.streamable));
-  paintHost("session-evidence-body", sessionEvidenceHtml(row));
-  loadLiveIdentity(page);
-}
-
-function sessionDetailView(id) {
-  stopSessionPages();
-  reconnectInPlace();
-  var page = STATE.sessionPage = { id: id, row: null, stop: { phase: "idle", message: "" }, syncError: null,
-                                   refreshing: false, rowPoller: null, tail: null, streamable: false };
-  render('<div class="loading">Loading session…</div>');
-  // `garuda sessions` prints the short id. A prefix is looked up in the list first, so
-  // opening one never sends a read that is bound to fail (a 404 in the browser console).
-  if (SHORT_SESSION_ID.test(id)) return resolveShortSessionId(page, id);
-  return loadSessionDetail(page, id, false);
-}
-
-/* The session page for `id`. `prefixChecked`: the list was already asked about `id` as a
- * prefix and named no other session, so a 404 means no session starts with it. */
-function loadSessionDetail(page, id, prefixChecked) {
-  return api("/api/sessions/" + encodeURIComponent(id)).then(function (row) {
-    if (STATE.sessionPage !== page) return;
-    page.row = row;
-    // The live tail reads only the native event log. A finished session without one (a
-    // flow, an external harness) has nothing to tail, and "0 events · finished" read as
-    // if it had done nothing.
-    page.streamable = sessionStreamable(row);
-    render(
-      '<div class="page-head" id="session-head"></div>' +
-      '<div id="session-operation-host"></div>' +
-      '<div id="session-approvals-host"></div>' +
-      '<div id="session-overview-host"></div>' +
-      '<div class="session-grid"><div id="session-result-host"></div><div id="session-failure-host"></div>' +
-      '<div id="session-live-step-host"></div>' +
-      '<div id="session-flow-host"></div><div id="session-measure-host"></div><div id="starter-result-host"></div>' +
-      (page.streamable ? '<section class="card" id="session-live"><h2>Live events</h2>' +
-        '<div class="live-status"><span id="live-events" class="stat-sub" aria-live="polite">connecting…</span> ' +
-        '<button type="button" class="btn btn-small" id="live-retry" hidden>Retry now</button></div></section>' : "") +
-      '<div id="session-usage-host"></div>' +
-      '<details class="card session-evidence" id="session-evidence"><summary><h2>Details and evidence</h2>' +
-      '<span class="stat-sub">state, ownership, artifact references, failure evidence, starter coverage</span></summary>' +
-      '<div id="session-evidence-body"></div><div id="starter-evidence-host"></div></details></div>'
-    );
-    paintSessionPage(page);
-    el("session-head").addEventListener("click", function (event) { onSessionHeadClick(page, event); });
-    if (page.streamable) {
-      page.tail = sessionTail(row.session_id, {
-        keep: false,
-        onUpdate: function (handle, payload) { onSessionTail(page, handle, payload); }
-      });
-      el("live-retry").addEventListener("click", function () { if (page.tail) page.tail.retry(); });
-    }
-    if (isActive(row.state)) startSessionRowPoller(page);
-    if (sessionReadsEvidence(row)) loadStarterResult(row.session_id);
-    if (routeParams().focus === "resume" && el("session-resume")) el("session-resume").scrollIntoView({ block: "center" });
-    // Landed here from a dashboard start (Flows): the operation and its approvals. A running
-    // flow this dashboard owns shows them without the link's ?operation= too: its approvals
-    // are answered here, not only from that link.
-    var operation = routeParams().operation || ownedOperationToWatch(row);
-    if (operation) startSessionOperation(page, operation);
-  }).catch(function (err) {
-    if (isSuperseded(err) || STATE.sessionPage !== page) return;
-    if (err.status === 401) { render(tokenRequiredPanel()); return; }
-    if (err.status === 404 && prefixChecked) { render(sessionPrefixHtml(id, [], err)); return; }
-    // A damaged record is its own answer (typed 409): say what is wrong, in the server's sentence.
-    var unreadable = err.code === "session_unreadable" || err.code === "session_being_written";
-    render('<div class="notice err" id="session-unreadable" data-code="' + esc(err.code || "") + '"><div class="notice-title">' +
-           (err.code === "session_unreadable" ? "This session's record can't be read"
-             : (err.code === "session_being_written" ? "This session is being written; try again in a moment"
-               : "Could not load the session")) + "</div>" +
-           '<div class="notice-body">' + esc(err.message) + (err.status ? " (" + esc(unreadable ? err.code + ", " : "") + esc(err.status) + ")" : "") +
-           '</div><p><a href="#/sessions">All sessions</a></p></div>');
-  });
-}
-
 var SHORT_SESSION_ID = /^[0-9a-f][0-9a-f-]{3,34}$/;
 
 /* A session id prefix (the 8 characters `garuda sessions` prints): the one session whose id
@@ -1952,7 +1392,7 @@ function resolveShortSessionId(page, prefix) {
     if (rows.length === 1) {
       var hash = location.hash || "";
       var query = hash.indexOf("?") >= 0 ? hash.slice(hash.indexOf("?")) : "";
-      location.replace("#/sessions/" + encodeURIComponent(rows[0].session_id) + query);
+      location.replace("#/" + page.route + "/" + encodeURIComponent(rows[0].session_id) + query);
       return;
     }
     render(sessionPrefixHtml(prefix, rows, null));
@@ -1968,7 +1408,7 @@ function sessionPrefixHtml(prefix, rows, notFound) {
     '<div class="notice-body">' + (rows.length ? '<ul>' + rows.map(function (r) {
       return '<li><a href="#/sessions/' + encodeURIComponent(r.session_id) + '"><code>' + esc(r.session_id) + "</code></a> " +
         esc(r.name || "") + "</li>";
-    }).join("") + "</ul>" : esc(notFound.message)) + '</div><p><a href="#/sessions">All sessions</a></p></div>';
+    }).join("") + "</ul>" : esc(notFound.message)) + '</div><p><a href="#/activity">Activity</a></p></div>';
 }
 
 /* The operation of a running flow started by this (writable) dashboard: its latest resume,
@@ -2017,6 +1457,9 @@ function refreshSessionRow(page) {
       if (page.rowPoller) { page.rowPoller.stop(); page.rowPoller = null; }
       // The starter card summarises a finished run; read it again once it has finished.
       if (wasActive && sessionReadsEvidence(row)) loadStarterResult(row.session_id);
+      if (wasActive) loadConversationPanel(row.session_id);
+      // Its log has its last turns now, unless the trace machine is about to read them itself.
+      if (wasActive && row.kind !== "flow" && !STATE.live) loadRunLog(page);
     } else {
       startSessionRowPoller(page);
       paceSessionRow(page);
@@ -2025,7 +1468,7 @@ function refreshSessionRow(page) {
     page.refreshing = false;
     if (isSuperseded(err) || STATE.sessionPage !== page) return;
     page.syncError = err.message + (err.status ? " (" + err.status + ")" : "");
-    paintHost("session-head", sessionHeadHtml(page));
+    paintRunTop(page);
   });
 }
 
@@ -2035,6 +1478,8 @@ function onSessionTail(page, handle, payload) {
   if (panel) panel.textContent = tailStatusText(handle);
   if (retry) retry.hidden = !handle.error;
   if (!payload) return;
+  // The log moved: read its turns. From then on the trace's own machine follows it.
+  if (handle.count && handle.count !== page.tailSeen) { page.tailSeen = handle.count; loadRunLog(page); }
   var now = payload.state || {}, shown = page.row.state || {};
   // The tail carries the session's state with every poll: a change, or the end of the log of a
   // session shown as active, means the row is stale. At most one re-read every few seconds.
@@ -2059,25 +1504,25 @@ function onSessionHeadClick(page, event) {
   } else {
     return;
   }
-  paintHost("session-head", sessionHeadHtml(page));
+  paintRunTop(page);
 }
 
 /* Stop, confirmed, once: the button is disabled while the request is in flight and the
  * server's answer is shown beside it. */
 function stopBackgroundSession(page) {
   page.stop = { phase: "sending", message: "" };
-  paintHost("session-head", sessionHeadHtml(page));
+  paintRunTop(page);
   return api("/api/sessions/" + encodeURIComponent(page.id) + "/cancel", { method: "POST", body: {} })
     .then(function (r) {
       if (STATE.sessionPage !== page) return;
       page.stop = { phase: "done", message: r.result || "stop requested" };
-      paintHost("session-head", sessionHeadHtml(page));
+      paintRunTop(page);
       return refreshSessionRow(page);
     })
     .catch(function (err) {
       if (isSuperseded(err) || STATE.sessionPage !== page) return;
       page.stop = { phase: "error", message: "Stop failed: " + err.message + (err.code ? " (" + err.code + ")" : "") };
-      paintHost("session-head", sessionHeadHtml(page));
+      paintRunTop(page);
     });
 }
 
@@ -2189,14 +1634,15 @@ function sessionTail(id, options) {
   return handle;
 }
 
-/* Every poller the three pages here own; the router calls this on each navigation. */
+/* Every poller Activity (views_activity.js) and the pages here own; the router calls this on each navigation. */
 function stopSessionPages() {
-  if (STATE.sessionList && STATE.sessionList.poller) STATE.sessionList.poller.stop();
-  STATE.sessionList = null;
+  if (STATE.activity && STATE.activity.poller) STATE.activity.poller.stop();
+  STATE.activity = null;
   var page = STATE.sessionPage;
   if (page) {
     if (page.tail) page.tail.stop();
     if (page.rowPoller) page.rowPoller.stop();
+    if (page.picture) page.picture.stop();
     stopSessionOperation(page);
   }
   STATE.sessionPage = null;
@@ -2209,8 +1655,6 @@ function stopSessionStream() { stopSessionPages(); }
 // Back from an outage: these pages poll now, in place (their rows are patched, never rebuilt),
 // so the router leaves them mounted (reconnectInPlace above).
 onReconnect(function () {
-  var list = STATE.sessionList;
-  if (list && list.poller) list.poller.now();
   var page = STATE.sessionPage;
   if (page && page.rowPoller) page.rowPoller.now();
   if (page && page.tail) page.tail.retry();
@@ -2336,8 +1780,9 @@ function inboxView() {
   return Promise.resolve();
 }
 
-/* Make `list` hold exactly `items`, in order, reusing the card already there for each one. */
-function syncApprovalCards(list, items) {
+/* Make `list` hold exactly `items`, in order, reusing the card already there for each one.
+ * `rowHtml` draws a new one (default: this page's card; the approvals sheet has its own). */
+function syncApprovalCards(list, items, rowHtml) {
   var existing = {};
   Array.prototype.forEach.call(list.children, function (li) { existing[li.__key] = li; });
   var previous = null;
@@ -2346,7 +1791,7 @@ function syncApprovalCards(list, items) {
     var node = existing[key];
     if (!node) {
       var holder = document.createElement("ul");
-      holder.innerHTML = approvalRowHtml(a);
+      holder.innerHTML = (rowHtml || approvalRowHtml)(a);
       node = holder.firstElementChild;
       node.__key = key;
     }
@@ -2435,13 +1880,13 @@ function answerInboxApproval(item, allow) {
   }).then(function () {
     item.removeAttribute("data-busy");
     item.setAttribute("data-state", "recorded");
-    result.textContent = "answer recorded — the broker decides";
+    result.textContent = "answer recorded; the run picks it up next";
     if (typeof refreshInboxBadge === "function") refreshInboxBadge();
     if (!inbox || STATE.inbox !== inbox) return;
     // The request stays pending on disk until the broker decides; this page has answered it.
     inbox.answered[item.__key] = true;
     paintInboxCount(inbox);
-    toast("Answer recorded — the broker decides");
+    toast("Answer recorded; the run picks it up next");
     setTimeout(function () {
       if (STATE.inbox !== inbox) return;
       item.remove();

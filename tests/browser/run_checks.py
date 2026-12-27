@@ -326,6 +326,27 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
             check_env["GARUDA_CHECK_RO_BASE"] = bases["read-only"]
         return run_check("check_runtime_login.py", port, shots, check_env)
 
+    # --- Connections: stand-in vendor CLIs only, one flow at work, write and read-only ------
+    def connections(check="check_connections.py", *flags):
+        root = workdir / check.removesuffix(".py")
+        sessions = root / "sessions"
+        sessions.mkdir(parents=True)
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "global" / "settings.yaml"),
+               "GARUDA_SESSIONS_DIR": str(sessions), "GARUDA_LEASES_DIR": str(root / "leases")}
+        seed(str(HERE / "seed_connections.py"), str(root), *flags, env=env)
+        cli_path = os.pathsep.join([str(root / "bin"), "/usr/bin", "/bin"])
+        log = "web-" + check.removesuffix(".py")
+        served = {**env, "HOME": str(root / "home"), "PATH": cli_path}
+        port = dashboard(sessions, f"{log}.log", read_only=False, extra_env=served)
+        ro_port = dashboard(sessions, f"{log}-ro.log", extra_env=served)
+        return run_check(check, port, shots, {
+            **env, "GARUDA_CHECK_RO_BASE": f"http://127.0.0.1:{ro_port}/",
+            "GARUDA_CHECK_CLI_HOME": str(root / "home"), "GARUDA_CHECK_CLI_PATH": cli_path})
+
+    # --- Start: the same stand-ins, and no garuda.yaml yet ----------------------------------
+    def start():
+        return connections("check_start.py", "--fresh")
+
     # --- fixtures from the production session, queue, flow and approval writers --
     def seeded(prefix: str, check: str, *flags: str, read_only: bool = True,
                allow_workspace: bool = False, sessions_env: bool = False):
@@ -337,6 +358,18 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         if sessions_env:
             env["GARUDA_CHECK_SESSIONS"] = str(sessions)
         return run_check(check, port, shots, env)
+
+    # --- Home over an ordinary day: answering, resuming and logging in from it, updates --
+    def home():
+        root = workdir / "home"
+        sessions = root / "sessions"
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "settings.yaml")}
+        seed(str(HERE / "seed_home.py"), str(sessions), env=env)
+        port = dashboard(sessions, "web-home.log", read_only=False, extra_env=env)
+        ro_port = dashboard(sessions, "web-home-ro.log", extra_env=env)
+        return run_check("check_home.py", port, shots,
+                         {**env, "GARUDA_CHECK_SESSIONS": str(sessions),
+                          "GARUDA_CHECK_RO_BASE": f"http://127.0.0.1:{ro_port}/"})
 
     # --- overview: the landing page, over more than 200 sessions, and an empty store --
     def overview():
@@ -380,6 +413,17 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(sessions, "web-dc.log", extra_env=env)
         return run_check("check_data_correctness.py", port, shots, env)
 
+    # --- the Usage page: native, Claude, mixed, Codex-only, quiet and empty ledgers ----
+    def usage():
+        root = workdir / "usage"
+        targets = {}
+        for name in ("native", "claude", "unmetered", "mixed", "codex", "quiet", "empty"):
+            env = {"GARUDA_GLOBAL_SETTINGS": str(root / name / "settings.yaml")}
+            seed(str(HERE / "seed_usage.py"), str(root / name), name, env=env)
+            port = dashboard(root / name / "sessions", f"web-usage-{name}.log", extra_env=env)
+            targets[name] = f"http://127.0.0.1:{port}/"
+        return run_check("check_usage.py", port, shots, {"GARUDA_CHECK_USAGE": json.dumps(targets)})
+
     # --- the Runs page's charts: hover, keyboard, click, filters, resize --------
     def runs_charts():
         root = workdir / "charts"
@@ -402,7 +446,9 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(root / "sessions", "web-shell.log", read_only=False, extra_env=env)
         # The list check first: the shell check's sweep must not change what it counts.
         listed = run_check("check_runs_list.py", port, shots, env)
-        return run_check("check_shell.py", port, shots, env) and listed
+        activity = run_check("check_activity.py", port, shots, env)
+        moved = run_check("check_navigation.py", port, shots, env)
+        return run_check("check_shell.py", port, shots, env) and moved and activity and listed
 
     # --- read-only starters, with real ACP/flow/acceptance history ------------
     def starters():
@@ -487,6 +533,16 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(sessions, "web-unreadable.log")
         return run_check("check_unreadable.py", port, shots)
 
+    # --- the run page: the result first, then what it did ------------------------
+    def run_page():
+        sessions = workdir / "run-page-sessions"
+        sessions.mkdir()
+        seed(str(HERE / "check_run.py"), "--seed", str(sessions))
+        port = dashboard(sessions, "web-run-page.log")
+        rw_port = dashboard(sessions, "web-run-page-rw.log", read_only=False)
+        return run_check("check_run.py", port, shots, {"GARUDA_CHECK_SESSIONS": str(sessions),
+                                                       "GARUDA_CHECK_RW_BASE": f"http://127.0.0.1:{rw_port}/"})
+
     # --- a flow's step in flight: the shared live view, rendered ----------------
     def live_step():
         sessions = workdir / "live-step-sessions"
@@ -510,14 +566,28 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(root / "sessions", "web-orchestrate.log", extra_env=env)
         return run_check("check_orchestrate.py", port, shots, env)
 
+    # --- the flow picture: flows in every state, one of them changed while it is watched ----
+    def flow_picture():
+        root = workdir / "flow-picture"
+        (root / "sessions").mkdir(parents=True)
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "settings.yaml"), "GARUDA_SESSIONS_DIR": str(root / "sessions"),
+               "GARUDA_LEASES_DIR": str(root / "leases")}
+        seed(str(HERE / "check_flow_picture.py"), "--seed", str(root), env=env)
+        port = dashboard(root / "sessions", "web-flow-picture.log", extra_env=env)
+        return run_check("check_flow_picture.py", port, shots, env)
+
     sections = [
         ("check_inspector.py", inspector),
         ("check_unreadable.py", unreadable),
+        ("check_run.py", run_page),
         ("check_live_step.py", live_step),
         ("check_orchestrate.py", orchestrate),
+        ("check_flow_picture.py", flow_picture),
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
         ("check_runtime_login.py", runtime_login),
+        ("check_connections.py", connections),
+        ("check_start.py", start),
         # sessions, queue and flows: the shared read model, rendered
         ("check_sessions.py", lambda: seeded("sess", "check_sessions.py")),
         # background control: a write-mode dashboard over the same kind of fixtures
@@ -529,8 +599,10 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         # consults: nested lanes, rollups, setup and usage by origin
         ("check_consults.py", lambda: seeded("con", "check_consults.py", "--consults")),
         ("check_overview.py", overview),
+        ("check_home.py", home),
         ("check_data_correctness.py", data_correctness),
-        ("check_runs_list.py + check_shell.py", shell),
+        ("check_usage.py", usage),
+        ("check_runs_list.py + check_activity.py + check_navigation.py + check_shell.py", shell),
         ("check_runs_charts.py", runs_charts),
         ("check_scenarios.py", starters),
         ("check_flows.py", flows),
@@ -601,6 +673,13 @@ def main() -> int:
     shots.mkdir()
     print(f"working directory: {workdir}")
     started = time.monotonic()
+    # Whatever a section does not isolate itself lands here, never in the user's ~/.agent:
+    # the usage ledger lives beside the settings file.
+    own = workdir / "garuda-home"
+    own.mkdir()
+    os.environ["GARUDA_GLOBAL_SETTINGS"] = str(own / "settings.yaml")
+    os.environ["GARUDA_SESSIONS_DIR"] = str(own / "sessions")
+    os.environ["GARUDA_LEASES_DIR"] = str(own / "leases")
 
     if args.owned_starts_only:
         if sys.platform != "linux":

@@ -43,8 +43,9 @@ const context = vm.createContext({
   fetch: path => { requests.push(path); const hit = Object.keys(routes).find(p => path.startsWith(p));
     if (!hit) return Promise.reject(new Error("unexpected request " + path));
     const [status, payload] = routes[hit]; return Promise.resolve(response(status, payload)); }});
-for (const name of ["core.js", "views_sessions.js", "views_usage.js", "views_chat.js",
-                    "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_usage.js", "views_chat.js",
+                    "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js",
+                    "views_orchestrate.js", "views_trajectory.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 // router.js boots the app when loaded; only its route-parameter reader is needed here.
@@ -141,7 +142,7 @@ out.ended = context.failureSentence(row).cause;
         "It failed: Model call failed: AuthenticationError: OpenrouterException - "
         "Failed to authenticate request with Clerk"
     )
-    assert "no cause was recorded" not in out["html"]
+    assert "no reason was recorded" not in out["html"] and "Failed to authenticate request" in out["html"]
     assert out["plain"] == "It failed; no cause was recorded beyond its final message."
     assert out["none"] == "It failed; no cause was recorded."
     assert out["ended"] == "It failed: APIError: boom"
@@ -210,13 +211,11 @@ out.readOnly = context.ownedOperationToWatch(row);
 const listed = {session_id: "s", label: "working", state: {work: "working"}, approvals_live: 1, approvals_pending: 1,
                 usage: "unknown", cost: "unknown"};
 out.waiting = context.listStateLabel(listed);
-out.rowHtml = context.sessionRowHtml(listed);
 out.working = context.listStateLabel(Object.assign({}, listed, {approvals_live: 0}));
 """)
     assert (out["start"], out["resume"]) == ("a", "b")
     assert out["finished"] is None and out["other"] is None and out["readOnly"] is None
     assert out["waiting"] == "waiting" and out["working"] == "working"
-    assert 'data-state="waiting">waiting</span>' in out["rowHtml"]
 
 
 def test_a_short_session_id_opens_its_session():
@@ -339,7 +338,7 @@ out.waiting = context.homeChildrenHtml([step]);
 out.working = context.homeChildrenHtml([Object.assign({}, step, {approvals_live: 0})]);
 """)
     assert 'data-state="waiting">waiting</span>' in out["waiting"]
-    assert 'data-state="working">working</span>' in out["working"]
+    assert 'data-session="c1"' in out["working"] and "waiting" not in out["working"]
 
 
 def test_usage_median_line_reads_as_a_sentence():
@@ -404,10 +403,11 @@ const page = r => context.sessionHeadHtml({row: r, stop: {phase: "idle"}}) + con
   context.sessionResultHtml(r);
 out.crashed = page(row("working", true)); out.working = page(row("working", false)); out.queued = page(row("queued", false));
 """)
-    assert "worker process is gone" in out["crashed"]
-    for claim in ("Still running", "· running", ">live<"):
+    assert "worker process is gone" in out["crashed"] and "It stopped without an outcome." in out["crashed"]
+    for claim in ("Working for", "appears here when it finishes", ">updates by itself<"):
         assert claim not in out["crashed"] and claim in out["working"]
-    assert "Waiting in the queue" in out["queued"] and "running" not in out["queued"].replace('pill running', "")
+    assert "Waiting its turn" in out["queued"] and "It has not started" in out["queued"]
+    assert "Working" not in out["queued"]
 
 
 def test_metered_usage_is_shown_and_an_incomplete_sum_is_a_lower_bound():

@@ -69,7 +69,7 @@ def wider_than_page(page) -> list:
 def open_page(context, base, route):
     page = throttle(context.new_page())
     page.goto(base + "#t=" + TOKEN)
-    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
     page.goto(base + route)
     return page
 
@@ -88,9 +88,24 @@ SESSION = {"session_id": ASK["session_id"], "name": "two-step", "label": "runnin
            "approvals": [], "starter_origin": False, "runtime": "native"}
 
 
+PICTURE = {"session_id": ASK["session_id"], "state": "waiting", "active": True, "started_at": None, "now": 0,
+           "steps_known": True, "groups": [], "harnesses": {}, "roles": {},
+           "usage": {"sessions": 0, "tokens": None, "tokens_state": "none", "metered_usd": None,
+                     "reported_usd": None, "cost_state": "none"}}
+
+CONVERSATION = {"session": SESSION, "selected": {}, "lanes": [], "agent": None, "links": {},
+                "consults": {"summary": {"count": 0, "by_status": {}}, "entries": []},
+                "models_used": {"source": "ledger", "label": None, "rows": [], "by_origin": {}, "snapshots": [],
+                                "totals": None}}
+
+
 def session_page(page, *, width_shots=True) -> None:
     """The session page a Flows start lands on, with its operation panel (stubbed session row)."""
     page.route(f"**/api/sessions/{ASK['session_id']}", lambda route: route.fulfill(json=SESSION))
+    # The page's flow picture (#1270) reads the same made-up session; it recorded no steps.
+    page.route(f"**/api/sessions/{ASK['session_id']}/picture", lambda route: route.fulfill(json=PICTURE))
+    # ...and its Details read what the conversation used: nothing was recorded here either.
+    page.route(f"**/api/sessions/{ASK['session_id']}/conversation", lambda route: route.fulfill(json=CONVERSATION))
     page.goto(BASE + f"#/sessions/{ASK['session_id']}?operation={OPERATION}")
     panel = page.locator("#session-operation-host")
     expect(panel.locator("[data-flow-approval]")).to_have_count(2, timeout=20_000)
@@ -234,7 +249,8 @@ def main() -> None:
         names = page.eval_on_selector_all("#flow-cards .flow-card", "els => els.map(e => e.dataset.flow)")
         check("the library lists user, project and packaged flows",
               {"two-step", "review-loop", "fan-out", "team-flow", "plan-only", "pair"} <= set(names), str(names))
-        check("the Flows tab is active", page.locator('.nav-link.active[data-nav="flows"]').count() == 1)
+        check("Flows is marked, in Start", page.locator('.nav-link[aria-current][data-nav="flows"]').count() == 1
+              and page.locator('.place[aria-current][data-place="start"]').count() == 1)
         two = page.locator('[data-flow="two-step"]')
         check("a two-step flow shows each step with its role and harness",
               two.locator(".flow-compact li").count() == 2 and "scout → native/scout/model" in two.inner_text(),

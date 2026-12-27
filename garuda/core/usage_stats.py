@@ -68,6 +68,20 @@ def _cost(records: list[dict]) -> dict:
             "unpriced_records": unpriced}
 
 
+def _cache(counted: list[dict]) -> dict:
+    """Prompt tokens read from the provider's cache. A record that says nothing about its
+    cache is unknown, not a miss, so it is left out of the sum and of the hit rate."""
+    told = [r for r in counted if r.get("cache_tokens") is not None
+            and "cache_read_tokens" not in (r.get("usage_unknown") or [])]
+    read = sum(r["cache_tokens"] for r in told)
+    prompt = sum(r.get("input_tokens") or 0 for r in told)
+    return {"cache_read_tokens": read if told else None,
+            "cache_read_unknown": sum(r.get("calls", 1) for r in counted)
+            - sum(r.get("calls", 1) for r in told),
+            # Some providers count the cache outside the input: no rate rather than a false one.
+            "cache_hit_rate": round(read / prompt, 6) if prompt and read <= prompt else None}
+
+
 def _measure(records: list[dict]) -> dict:
     native = [r for r in records if r["kind"] == "native_model_call"]
     deltas = [r for r in records if r["kind"] == "acp_usage_delta"]
@@ -80,8 +94,14 @@ def _measure(records: list[dict]) -> dict:
         "total_tokens": sum((r.get("total_tokens") if r.get("total_tokens") is not None
                              else (r.get("input_tokens") or 0) + (r.get("output_tokens") or 0))
                             for r in counted),
+        **_cache(counted),
         "cost": _cost(records),
     }
+
+
+def measure(records: list[dict]) -> dict:
+    """The measures of any records a caller selected itself (Home's "today", #1269)."""
+    return _measure(records)
 
 
 def _group(records: list[dict], key) -> dict:

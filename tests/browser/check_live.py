@@ -154,7 +154,7 @@ with sync_playwright() as p:
     # An observation window: a leaked poller would tail every 750 ms in it.
     page.wait_for_timeout(2500)
     leaked_tails = tail_requests() - tails_before
-    drew_over = bool(page.query_selector(".turn")) or bool(page.query_selector("#live-badge"))
+    drew_over = bool(page.query_selector(".turn")) or bool(page.query_selector("#trace-live .live-card"))
     print(f"left before load: held={len(held)} drew over next view={drew_over} "
           f"tail polls after={leaked_tails}")
     if not held:
@@ -166,10 +166,10 @@ with sync_playwright() as p:
 
     # --- the detail view fills in live --------------------------------------
     page.goto(f"{BASE}#/runs/{SID}", wait_until="networkidle")
-    settle(page, "n => !!document.querySelector('#live-badge')"
+    settle(page, "n => !!document.querySelector('#trace-live .live-card')"
                  " && document.querySelectorAll('.turn').length >= n", steps_written[0],
            timeout=DEADLINE_MS)
-    live_badge = page.query_selector("#live-badge")
+    live_badge = page.query_selector("#trace-live .live-card")
     print("\nlive badge:", bool(live_badge))
     if not live_badge:
         problems.append("no live badge on an in-flight run")
@@ -200,6 +200,7 @@ with sync_playwright() as p:
     # A loaded raw-events window, a filter over it with the focus still in the filter, the
     # Models used panel and the first turn's node (tagged, so a redraw is detectable), and
     # the scroll position measured on a turn card near the top of the viewport.
+    page.click("#run-tab-details")
     page.click("#raw-load")
     count_at_least(page, "#raw-body .raw-row")
     page.fill("#raw-filter", "tool_call")
@@ -233,6 +234,7 @@ with sync_playwright() as p:
         problems.append("a live refresh rebuilt the Models used panel")
 
     # Text selection and scroll position, on a finished turn the reader is reading.
+    page.click("#run-tab-timeline")
     page.evaluate("document.activeElement && document.activeElement.blur()")
     anchor = page.evaluate("""() => {
         const turns = [...document.querySelectorAll(".turn.open")];
@@ -319,14 +321,14 @@ with sync_playwright() as p:
     step(TURNS + 1 - steps_written[0])   # the remaining turns, then the session end
     writer.stdin.close()
     writer.wait(timeout=60)
-    settle(page, """n => !document.querySelector('#live-badge')
+    settle(page, """n => !document.querySelector('#trace-live .live-card')
                      && document.querySelectorAll('.turn').length === n
                      && document.querySelectorAll('.gate').length === 1""", TURNS,
            timeout=DEADLINE_MS)
     final_turns = len(page.query_selector_all(".turn"))
-    badge_gone = page.query_selector("#live-badge") is None
+    badge_gone = page.query_selector("#trace-live .live-card") is None
     gates = len(page.query_selector_all(".gate"))
-    status = page.text_content(".page-head .pill") or ""
+    status = page.text_content("#session-label") or ""
     final_state = page_state(page)
     print(f"\nafter the run finished: turns={final_turns} gates={gates} "
           f"status={status.strip()!r} live badge gone={badge_gone}")
@@ -338,7 +340,7 @@ with sync_playwright() as p:
         problems.append(f"expected the approved gate to appear, found {gates} gate cards")
     if final_state["filter"] != "tool_call" or final_state["rows"] != before_state["rows"]:
         problems.append(f"the final refresh reset the raw-events pane: {final_state}")
-    if page.query_selector("#trace-cause") or "no end record" in page.inner_text("#view"):
+    if page.query_selector("#session-cause") or "no end record" in page.inner_text("#view"):
         problems.append("a run that finished cleanly still shows why it stopped")
 
     tail_before = tail_requests()
