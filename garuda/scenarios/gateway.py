@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -180,7 +181,9 @@ class FlowStartGateway:
         self._tasks: dict[str, asyncio.Task] = {}
         self._sessions: dict[str, str] = {}
         #: Operations whose admission is between their durable prepare and their task.
-        self._admitting: set[str] = set()
+        #: Counted, because a concurrent duplicate request holds its own mark: its end
+        #: must not clear the mark of the request that is creating the operation.
+        self._admitting: dict[str, int] = {}
         #: Operations this process ended but could not settle durably: their reason
         #: and whether it was a proved refusal, so a later request can settle them.
         self._unsettled: dict[str, tuple[str, bool]] = {}
@@ -243,6 +246,16 @@ class FlowStartGateway:
                 and record["workspace"] == str(root)
                 and record["workspace_identity"] == identity)
 
+    @contextmanager
+    def _admission(self, operation_id: str):
+        self._admitting[operation_id] = self._admitting.get(operation_id, 0) + 1
+        try:
+            yield
+        finally:
+            self._admitting[operation_id] -= 1
+            if not self._admitting[operation_id]:
+                del self._admitting[operation_id]
+
     async def admit(self, spec: FlowStartRequest) -> dict:
         if self._closing:
             raise FlowStartError("starter.gateway_closing",
@@ -288,8 +301,7 @@ class FlowStartGateway:
         if not authority["can_start"]:
             first = authority["diagnostics"][0]
             raise FlowStartError(first["code"], first["message"])
-        self._admitting.add(spec.operation_id)
-        try:
+        with self._admission(spec.operation_id):
             try:
                 record, created = await _settled_call(
                     self.intents.prepare, operation_id=spec.operation_id,
@@ -304,15 +316,13 @@ class FlowStartGateway:
                 raise FlowStartError("starter.operation_unavailable",
                                      "The launch operation could not be durably prepared.",
                                      status=503) from exc
-            if not created:
-                if not self._same_request(record, spec, request_digest, root, identity):
-                    raise FlowStartError("starter.operation_conflict",
-                                         "operation_id already names another launch request.")
-                return await self._project(record, duplicate=True)
-
-            return await self._schedule(record, plan, context)
-        finally:
-            self._admitting.discard(spec.operation_id)
+            if created:
+                return await self._schedule(record, plan, context)
+        # Projected without this request's own mark: only the creator's may count.
+        if not self._same_request(record, spec, request_digest, root, identity):
+            raise FlowStartError("starter.operation_conflict",
+                                 "operation_id already names another launch request.")
+        return await self._project(record, duplicate=True)
 
     @staticmethod
     def _resume_digest(spec: FlowResumeRequest, start: dict, root: Path,
@@ -678,21 +688,18 @@ class FlowStartGateway:
         if not state["can_run"]:
             raise FlowStartError(*readiness_refusal(
                 state, "Resolve the starter readiness diagnostics before resuming."))
-        self._admitting.add(spec.operation_id)
-        try:
+        with self._admission(spec.operation_id):
             try:
                 previous = await _settled_call(self.intents.claimed, spec.session_id)
             except (StorageError, OSError, ValueError):
                 previous = None
             record, created = await self._prepare_resume(
                 spec, start, request_digest, root, identity)
-            if not created:
-                return await self._project(record, duplicate=True)
-            if previous is not None and previous != spec.operation_id:
-                self._replaced_claims[spec.operation_id] = previous
-            return await self._schedule(record, plan, context, start=meta["flow_operation"])
-        finally:
-            self._admitting.discard(spec.operation_id)
+            if created:
+                if previous is not None and previous != spec.operation_id:
+                    self._replaced_claims[spec.operation_id] = previous
+                return await self._schedule(record, plan, context, start=meta["flow_operation"])
+        return await self._project(record, duplicate=True)
 
     async def _prepare_resume(self, spec, start, request_digest, root, identity):
         prepare = lambda: _settled_call(  # noqa: E731 - the same call, retried once
@@ -1060,7 +1067,11 @@ class FlowStartGateway:
             payload.update(status="uncertain", reason="publication.uncertain")
             return payload
         if phase == "prepared":
-            payload["status"] = "admission-pending" if active else (
+            # The creating request may still be on its way from the durable record to
+            # its task; a duplicate or a poll in that window sees a pending start.
+            starting = (record["operation_id"] in self._admitting
+                        and record["owner"] == self.owner.to_dict())
+            payload["status"] = "admission-pending" if active or starting else (
                 "abandoned" if owner_live is False else "uncertain")
             return payload
         if phase == "launch-authorized":
